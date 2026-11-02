@@ -8,11 +8,12 @@ import Foundation
     case physicalPrimary = "physical-primary"
     case physicalSecondary = "physical-secondary"
     case activeAppIntent = "active-app-intent"
+    case pairedWatch = "paired-watch"
 
     fileprivate var requiresPhysicalCapability: Bool {
         switch self {
         case .physicalPrimary, .physicalSecondary: true
-        case .onScreen, .activeAppIntent: false
+        case .onScreen, .activeAppIntent, .pairedWatch: false
         }
     }
 
@@ -98,7 +99,7 @@ public final class CaptureCommandCoordinator {
 
         fileprivate func accepts(_ source: CaptureCommandSource) -> Bool {
             switch source {
-            case .onScreen, .activeAppIntent: true
+            case .onScreen, .activeAppIntent, .pairedWatch: true
             case .physicalPrimary: physicalPrimaryAvailable()
             case .physicalSecondary: physicalSecondaryAvailable()
             }

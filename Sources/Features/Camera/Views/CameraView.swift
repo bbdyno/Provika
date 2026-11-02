@@ -11,6 +11,7 @@ struct CameraView: View {
     @Environment(AppEnvironment.self) private var appEnvironment
     @Environment(PendingLaunchAction.self) private var pendingLaunchAction
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @State private var viewModel = CameraViewModel()
     @State private var pinchStartZoom: CGFloat = 1.0
     @State private var launchRequestTask: Task<Void, Never>?
@@ -57,6 +58,17 @@ struct CameraView: View {
                 performLaunchRequestIfNeeded()
             }
         }
+        // 워치 리모컨·Siri 정지 인텐트가 보는 상태. Siri 가 위에 떠 있는 동안은 inactive 이므로 background 만 뺀다.
+        .onChange(of: remoteSnapshot, initial: true) { _, snapshot in
+            RemoteCaptureControl.shared.update(snapshot)
+        }
+        .onDisappear {
+            RemoteCaptureControl.shared.update(.unavailable)
+        }
+    }
+
+    private var remoteSnapshot: RemoteCaptureSnapshot {
+        viewModel.remoteSnapshot(isActive: isActiveTab && scenePhase != .background)
     }
 
     // 위젯·액션 버튼·단축어 경로로 들어온 요청을 카메라 준비 상태에서 소비한다.

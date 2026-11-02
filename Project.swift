@@ -65,7 +65,8 @@ let project = Project(
                 "Sources/App/**",
                 "Sources/Core/**",
                 "Sources/Features/**",
-                "Sources/Shared/**"
+                "Sources/Shared/**",
+                "Sources/RemoteControl/**"
             ],
             resources: appResources,
             dependencies: [

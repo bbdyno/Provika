@@ -69,6 +69,18 @@ final class ActiveAppPhysicalCaptureControl {
     func performOnScreenPhoto() { performPhoto(from: .onScreen) }
     func performOnScreenVideoToggle() { performVideoToggle(from: .onScreen) }
 
+    // 화면 밖 리모컨(Siri·워치)은 토글 대신 원하는 상태를 보낸다. 이미 그 상태면 아무것도 하지 않는다.
+    // 돌려주는 값은 명령이 그 상태로 가 있는지이며, 실제 녹화 여부는 RemoteCaptureControl 이 따로 확인한다.
+    func performRemoteVideoStart(from source: CaptureCommandSource) -> Bool {
+        if !videoCommandActive { performVideoToggle(from: source) }
+        return videoCommandActive
+    }
+
+    func performRemoteVideoStop(from source: CaptureCommandSource) -> Bool {
+        if videoCommandActive { performVideoToggle(from: source) }
+        return !videoCommandActive
+    }
+
     func applicationDidEnterBackground() {
         _ = commandCoordinator.submit(.appBackgrounded, from: .onScreen)
         if videoCommandActive {

@@ -1693,6 +1693,222 @@
         }
       }
     },
+    "intent.stopRecording.description" : {
+      "comment" : "zh-Hans translation is provisional and requires human approval.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stops the evidence recording in progress in Provika. It does not open the app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provikaで進行中の証拠録画を停止します。アプリは開きません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provika에서 진행 중인 증거 영상 녹화를 멈춥니다. 앱을 새로 열지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "停止 Provika 中正在进行的证据录制。不会打开应用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止 Provika 中正在進行的證據錄影。不會開啟 App。"
+          }
+        }
+      }
+    },
+    "intent.stopRecording.dialog.cancelled" : {
+      "comment" : "zh-Hans translation is provisional and requires human approval.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The recording that was about to start has been cancelled."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開始予定だった録画をキャンセルしました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시작하려던 녹화를 취소했습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "已取消即将开始的录制。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已取消即將開始的錄影。"
+          }
+        }
+      }
+    },
+    "intent.stopRecording.dialog.failed" : {
+      "comment" : "zh-Hans translation is provisional and requires human approval.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't stop the recording. Check Provika on your iPhone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "録画を停止できませんでした。iPhoneのProvikaを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화를 멈추지 못했습니다. iPhone의 Provika 화면을 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "无法停止录制。请查看 iPhone 上的 Provika。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法停止錄影。請查看 iPhone 上的 Provika。"
+          }
+        }
+      }
+    },
+    "intent.stopRecording.dialog.notRecording" : {
+      "comment" : "zh-Hans translation is provisional and requires human approval.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provika isn't recording."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provikaは録画していません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provika가 녹화 중이 아닙니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Provika 当前没有在录制。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provika 目前沒有在錄影。"
+          }
+        }
+      }
+    },
+    "intent.stopRecording.dialog.stopped" : {
+      "comment" : "zh-Hans translation is provisional and requires human approval.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recording stopped."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "録画を停止しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화를 멈췄습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "已停止录制。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已停止錄影。"
+          }
+        }
+      }
+    },
+    "intent.stopRecording.title" : {
+      "comment" : "zh-Hans translation is provisional and requires human approval.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop Recording"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "録画を停止"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "녹화 정지"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "停止录制"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止錄影"
+          }
+        }
+      }
+    },
     "settings.autoDelete" : {
       "comment" : "zh-Hans translation is provisional and requires human approval.",
       "extractionState" : "stale",
@@ -2420,31 +2636,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Start Recording and Capture Photo Evidence appear in the Shortcuts app under Provika and can be run with Siri."
+            "value" : "Start Recording, Stop Recording, and Capture Photo Evidence appear in the Shortcuts app under Provika and can be run with Siri. Stop Recording works while the camera is open and does not open the app."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「録画を開始」と「証拠写真を撮影」は、ショートカットアプリのProvikaの項目に表示され、Siriでも実行できます。"
+            "value" : "「録画を開始」「録画を停止」「証拠写真を撮影」は、ショートカットアプリのProvikaの項目に表示され、Siriでも実行できます。「録画を停止」はカメラ画面が開いているときに動作し、アプリを新たに開きません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "녹화 시작과 사진 증거 촬영이 단축어 앱의 Provika 항목에 나타나며 Siri로도 실행할 수 있습니다."
+            "value" : "녹화 시작, 녹화 정지, 사진 증거 촬영이 단축어 앱의 Provika 항목에 나타나며 Siri로도 실행할 수 있습니다. 녹화 정지는 카메라 화면이 열려 있을 때 동작하며 앱을 새로 열지 않습니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "“开始录制”和“拍摄照片证据”会显示在“快捷指令”应用的 Provika 项目下，也可以通过 Siri 运行。"
+            "value" : "“开始录制”“停止录制”和“拍摄照片证据”会显示在“快捷指令”应用的 Provika 项目下，也可以通过 Siri 运行。“停止录制”在相机画面打开时生效，不会重新打开应用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「開始錄影」和「拍攝照片證據」會顯示在「捷徑」App 的 Provika 項目下，也可以透過 Siri 執行。"
+            "value" : "「開始錄影」、「停止錄影」和「拍攝照片證據」會顯示在「捷徑」App 的 Provika 項目下，也可以透過 Siri 執行。「停止錄影」在相機畫面開啟時生效，不會重新開啟 App。"
           }
         }
       }

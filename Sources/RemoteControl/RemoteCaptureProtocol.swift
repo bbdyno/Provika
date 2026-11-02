@@ -1,0 +1,112 @@
+//
+//  RemoteCaptureProtocol.swift
+//  Provika
+//
+
+import Foundation
+
+// 폰 앱과 워치 리모컨이 주고받는 메시지. 앱과 워치 타깃이 함께 컴파일한다.
+// 워치는 원격 버튼일 뿐이며, 여기 담기는 값은 증거 데이터가 아니고 클레임에도 들어가지 않는다.
+
+// 명령은 토글이 아니라 원하는 상태를 적는다. 워치가 본 상태가 낡았더라도 시작과 정지가 뒤바뀌지 않는다.
+enum RemoteCaptureCommand: String, Sendable {
+    case start
+    case stop
+    case status
+}
+
+enum RemoteCaptureOutcome: String, Sendable {
+    case started
+    case stopped
+    case alreadyRecording
+    case notRecording
+    // 폰에서 카메라 화면이 떠 있지 않아 명령을 받을 수 없다.
+    case unavailable
+    // 사진 촬영 등 다른 작업 중이라 명령을 받지 않았다.
+    case busy
+    // 명령은 받았지만 정해진 시간 안에 녹화 상태가 바뀌지 않았다.
+    case failed
+}
+
+struct RemoteCaptureSnapshot: Equatable, Sendable {
+    // 폰에서 카메라 화면이 떠 있어 명령을 받을 수 있는지.
+    var available: Bool
+    var recording: Bool
+    var startedAt: Date?
+
+    static let unavailable = RemoteCaptureSnapshot(available: false, recording: false, startedAt: nil)
+}
+
+// WatchConnectivity 메시지는 프로퍼티 리스트 사전이어야 하므로 키와 기본 타입으로만 옮긴다.
+enum RemoteCaptureMessage {
+    static let commandKey = "command"
+    static let outcomeKey = "outcome"
+    static let availableKey = "available"
+    static let recordingKey = "recording"
+    static let startedAtKey = "startedAt"
+
+    static func encode(_ command: RemoteCaptureCommand) -> [String: Any] {
+        [commandKey: command.rawValue]
+    }
+
+    static func command(from message: [String: Any]) -> RemoteCaptureCommand? {
+        (message[commandKey] as? String).flatMap(RemoteCaptureCommand.init(rawValue:))
+    }
+
+    static func encode(_ snapshot: RemoteCaptureSnapshot, outcome: RemoteCaptureOutcome? = nil) -> [String: Any] {
+        var message: [String: Any] = [
+            availableKey: snapshot.available,
+            recordingKey: snapshot.recording
+        ]
+        if let startedAt = snapshot.startedAt {
+            message[startedAtKey] = startedAt.timeIntervalSince1970
+        }
+        if let outcome {
+            message[outcomeKey] = outcome.rawValue
+        }
+        return message
+    }
+
+    static func snapshot(from message: [String: Any]) -> RemoteCaptureSnapshot? {
+        guard let available = message[availableKey] as? Bool,
+              let recording = message[recordingKey] as? Bool else { return nil }
+        let startedAt = (message[startedAtKey] as? TimeInterval).map(Date.init(timeIntervalSince1970:))
+        return RemoteCaptureSnapshot(available: available, recording: recording, startedAt: startedAt)
+    }
+
+    static func outcome(from message: [String: Any]) -> RemoteCaptureOutcome? {
+        (message[outcomeKey] as? String).flatMap(RemoteCaptureOutcome.init(rawValue:))
+    }
+}
+
+// 워치가 울릴 햅틱. 누른 순간이 아니라 폰이 확인해 준 상태를 기준으로 정한다.
+enum RemoteCaptureFeedback: Equatable, Sendable {
+    case started
+    case stopped
+    case failed
+    case none
+
+    // previous: 워치가 마지막으로 확인받은 상태. 연결 직후 처음 받은 상태에는 울리지 않는다.
+    // outcome: 워치가 보낸 명령에 대한 응답일 때만 있다. 상태 알림이면 nil.
+    static func resolve(
+        previous: RemoteCaptureSnapshot?,
+        next: RemoteCaptureSnapshot,
+        outcome: RemoteCaptureOutcome?
+    ) -> RemoteCaptureFeedback {
+        switch outcome {
+        case .unavailable?, .busy?, .failed?:
+            return .failed
+        default:
+            break
+        }
+        if let previous, previous.recording != next.recording {
+            return next.recording ? .started : .stopped
+        }
+        // 워치 화면이 낡아 이미 원하는 상태였던 경우에도, 사용자가 누른 결과는 확인해 준다.
+        switch outcome {
+        case .alreadyRecording?: return .started
+        case .notRecording?: return .stopped
+        default: return .none
+        }
+    }
+}

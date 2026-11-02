@@ -50,6 +50,21 @@ final class CameraViewModel {
         )
         activeAppPhysicalCaptureControl = physicalControl
         ActiveAppPhysicalCaptureControl.register(physicalControl, for: captureService.session)
+        // Siri 정지 인텐트·워치 리모컨도 화면 버튼과 같은 명령 경로를 탄다.
+        RemoteCaptureControl.shared.attach(.init(
+            start: { [weak physicalControl] source in physicalControl?.performRemoteVideoStart(from: source) ?? false },
+            stop: { [weak physicalControl] source in physicalControl?.performRemoteVideoStop(from: source) ?? false }
+        ))
+    }
+
+    // 리모컨이 보는 카메라 상태. 화면이 떠 있고 세션이 돌 때만 명령을 받는다.
+    func remoteSnapshot(isActive: Bool) -> RemoteCaptureSnapshot {
+        guard isActive, cameraPermissionGranted, captureService.isSessionRunning else { return .unavailable }
+        return RemoteCaptureSnapshot(
+            available: true,
+            recording: isRecording,
+            startedAt: isRecording ? captureService.recordingStartTime : nil
+        )
     }
 
     func checkCameraPermission() {

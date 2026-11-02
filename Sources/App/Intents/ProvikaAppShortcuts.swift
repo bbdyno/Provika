@@ -16,6 +16,12 @@ struct ProvikaAppShortcuts: AppShortcutsProvider {
             systemImageName: "record.circle"
         )
         AppShortcut(
+            intent: StopRecordingIntent(),
+            phrases: ["Stop recording with \(.applicationName)"],
+            shortTitle: "intent.stopRecording.title",
+            systemImageName: "stop.circle"
+        )
+        AppShortcut(
             intent: CapturePhotoIntent(),
             phrases: ["Capture photo evidence with \(.applicationName)"],
             shortTitle: "intent.capturePhoto.title",
