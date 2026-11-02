@@ -27,7 +27,9 @@ struct QuickCaptureGuideView: View {
             Item(id: "cameraControl", systemImage: "camera.shutter.button",
                  title: Strings.CameraControl.title, body: Strings.CameraControl.body),
             Item(id: "siri", systemImage: "mic.circle",
-                 title: Strings.Siri.title, body: Strings.Siri.body)
+                 title: Strings.Siri.title, body: Strings.Siri.body),
+            Item(id: "watch", systemImage: "applewatch",
+                 title: Strings.Watch.title, body: Strings.Watch.body)
         ]
     }
 

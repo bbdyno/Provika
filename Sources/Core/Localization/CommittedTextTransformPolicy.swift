@@ -120,6 +120,10 @@ enum ProvikaStrings {
                         static var body: String { value("settings.quickCapture.guide.siri.body") }
                         static var title: String { value("settings.quickCapture.guide.siri.title") }
                     }
+                    enum Watch {
+                        static var body: String { value("settings.quickCapture.guide.watch.body") }
+                        static var title: String { value("settings.quickCapture.guide.watch.title") }
+                    }
                 }
             }
             enum QuickLaunch {

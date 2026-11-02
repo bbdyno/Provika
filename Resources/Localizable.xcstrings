@@ -2737,6 +2737,78 @@
         }
       }
     },
+    "settings.quickCapture.guide.watch.body" : {
+      "comment" : "zh-Hans translation is provisional and requires human approval.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install Provika on Apple Watch from the Watch app on iPhone. While the camera is open on iPhone, tap the button on the watch to start or stop recording. On supported models, a double tap does the same. The watch vibrates only after iPhone confirms the change."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhoneのWatchアプリからApple WatchにProvikaをインストールします。iPhoneでカメラ画面が開いているとき、ウォッチのボタンをタップすると録画を開始または停止できます。対応モデルではダブルタップでも操作できます。ウォッチは、iPhoneが変更を確認した後にのみ振動します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone의 Watch 앱에서 Apple Watch에 Provika를 설치하세요. iPhone에서 카메라 화면이 열려 있을 때 워치의 버튼을 누르면 녹화를 시작하거나 멈춥니다. 지원 모델에서는 이중 탭으로도 할 수 있습니다. 워치는 iPhone이 변경을 확인한 뒤에만 진동합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "在 iPhone 的 Watch 应用中将 Provika 安装到 Apple Watch。iPhone 上的相机画面打开时，轻点手表上的按钮即可开始或停止录制。在支持的机型上，也可以使用互点两下。只有在 iPhone 确认更改后，手表才会振动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 iPhone 的 Watch App 中將 Provika 安裝到 Apple Watch。iPhone 上的相機畫面開啟時，點一下手錶上的按鈕即可開始或停止錄影。在支援的機型上，也可以使用點兩下手勢。只有在 iPhone 確認變更後，手錶才會震動。"
+          }
+        }
+      }
+    },
+    "settings.quickCapture.guide.watch.title" : {
+      "comment" : "zh-Hans translation is provisional and requires human approval.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Watch"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Watch"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Watch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Apple Watch"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Watch"
+          }
+        }
+      }
+    },
     "settings.quickLaunch.action.capturePhoto" : {
       "comment" : "zh-Hans translation is provisional and requires human approval.",
       "extractionState" : "manual",

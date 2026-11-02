@@ -5,7 +5,7 @@ import ProjectDescription
 let deploymentTargets: DeploymentTargets = .iOS("18.0")
 
 var appResources: ResourceFileElements = [
-    .glob(pattern: "Resources/**", excluding: ["Resources/Widgets/**", "Resources/LockedCapture/**"])
+    .glob(pattern: "Resources/**", excluding: ["Resources/Widgets/**", "Resources/LockedCapture/**", "Resources/Watch/**"])
 ]
 
 // GoogleService-Info.plist는 로컬 Firebase 설정이며 저장소에 포함하지 않는다.
@@ -72,6 +72,7 @@ let project = Project(
             dependencies: [
                 .target(name: "ProvikaWidgets"),
                 .target(name: "ProvikaLockedCapture"),
+                .target(name: "ProvikaWatch"),
                 .external(name: "FirebaseAnalytics")
             ]
         ),
@@ -118,6 +119,30 @@ let project = Project(
             ],
             resources: [
                 "Resources/LockedCapture/**"
+            ],
+            dependencies: []
+        ),
+        // 워치 리모컨. 녹화·서명은 하지 않고, 폰 앱에 시작·정지 명령만 보낸다.
+        // watchOS 11: 이중 탭(handGestureShortcut)으로 기본 버튼을 누를 수 있는 최소 버전.
+        .target(
+            name: "ProvikaWatch",
+            destinations: [.appleWatch],
+            product: .app,
+            bundleId: "com.bbdyno.app.provika.watchkitapp",
+            deploymentTargets: .watchOS("11.0"),
+            infoPlist: .extendingDefault(with: [
+                "CFBundleDisplayName": "Provika",
+                "CFBundleShortVersionString": "$(MARKETING_VERSION)",
+                "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+                "WKApplication": true,
+                "WKCompanionAppBundleIdentifier": "com.bbdyno.app.provika"
+            ]),
+            sources: [
+                "Sources/Watch/**",
+                "Sources/RemoteControl/**"
+            ],
+            resources: [
+                "Resources/Watch/**"
             ],
             dependencies: []
         ),

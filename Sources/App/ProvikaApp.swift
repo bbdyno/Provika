@@ -20,6 +20,8 @@ struct ProvikaApp: App {
         if Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil {
             FirebaseApp.configure()
         }
+        // 워치가 보낸 명령이 앱을 백그라운드로 깨운 경우에도 바로 응답할 수 있도록 실행 직후 연결한다.
+        PhoneWatchBridge.shared.activate()
     }
 
     var body: some Scene {

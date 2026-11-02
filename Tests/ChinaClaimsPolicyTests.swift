@@ -38,8 +38,9 @@ final class ChinaClaimsPolicyTests: XCTestCase {
     func testPresentRepositorySurfacesContainNoProhibitedCopy() throws {
         // Coverage categories: app, report/export, StoreKit, screenshot metadata, support, privacy.
         let surfacePaths = [
-            "Sources/App", "Sources/Features", "Sources/Core/Export",
+            "Sources/App", "Sources/Features", "Sources/Core/Export", "Sources/Watch",
             "Resources/Localizable.xcstrings", "Resources/EvidenceReport.xcstrings",
+            "Resources/Watch/Localizable.xcstrings", "Resources/AppShortcuts.xcstrings",
             "Resources/InfoPlist.xcstrings", "Resources/PrivacyInfo.xcprivacy",
             "Project.swift"
         ]
