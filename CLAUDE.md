@@ -55,6 +55,7 @@ Provika는 카메라 앱이 아니라 **서명된 증거 포맷을 정의하는 
 | Provika | `com.bbdyno.app.provika` | 앱 |
 | ProvikaWidgets | `…provika.widgets` | Control Widget |
 | ProvikaLockedCapture | `…provika.locked-capture` | 잠금 상태 카메라(ExtensionKit) |
+| ProvikaWatch | `…provika.watchkitapp` | Apple Watch 리모컨(watchOS 11+) |
 | ProvikaTests | `…provika.tests` | 단위 테스트 |
 
 `Project.swift` 가 단일 진실 원본입니다. `GoogleService-Info.plist` 는 저장소에 포함하지 않으며, 파일이 있는 환경에서만 리소스로 추가됩니다.
@@ -66,6 +67,8 @@ Provika는 카메라 앱이 아니라 **서명된 증거 포맷을 정의하는 
 | "Provika 녹화" 컨트롤, 앱 단축어 | `StartRecordingIntent` | 앱을 열고 영상 녹화 시작 |
 | 앱 단축어 | `CapturePhotoIntent` | 앱을 열고 사진 증거 한 장 |
 | "Provika 카메라" 컨트롤 | `ProvikaCameraCaptureIntent` | 잠금 상태면 잠금 카메라 확장, 아니면 앱을 열고 설정의 "빠른 실행 동작" 수행 |
+| 앱 단축어(Siri) | `StopRecordingIntent` | 앱을 열지 않고, 카메라 화면에서 진행 중인 녹화를 정지. 결과를 말로 돌려줌 |
+| Apple Watch 리모컨 | — (`PhoneWatchBridge`) | 카메라 화면이 열려 있을 때 녹화 시작·정지 |
 
 - 카메라 컨트롤 버튼으로 실행했을 때도 "빠른 실행 동작"이 적용되는지는 확인되지 않았습니다.
 - 앱은 동작 버튼·잠금 화면 버튼을 대신 지정할 수 없습니다. 설정 탭의 안내 화면이 그 역할을 합니다.
@@ -75,6 +78,18 @@ Provika는 카메라 앱이 아니라 **서명된 증거 포맷을 정의하는 
 - 잠금 촬영분의 촬영 시각은 확장이 기록한 값을 그대로 옮기고, 위치는 비워 둡니다. 시각이 없는 인계분은
   가져온 시각으로 채우지 않고 격리합니다.
 - 확장의 문자열은 `Resources/LockedCapture/Localizable.xcstrings`, 앱 단축어 문구는 `Resources/AppShortcuts.xcstrings` 에 있습니다.
+
+### 화면 밖 리모컨 (Siri 정지·Apple Watch)
+
+- 두 경로 모두 `RemoteCaptureControl` 을 거쳐 화면 버튼과 같은 명령 경로(`ActiveAppPhysicalCaptureControl`)를 탑니다.
+  명령 출처(`active-app-intent`, `paired-watch`)는 진단용이며 **클레임에 들어가지 않습니다.** 증거 포맷은 바뀌지 않습니다.
+- 명령은 토글이 아니라 **원하는 상태**(start/stop)입니다. 이미 그 상태면 아무것도 하지 않습니다.
+- `started`·`stopped` 는 녹화 상태가 실제로 바뀐 것을 확인한 뒤에만 돌려줍니다(기본 3초 대기, 넘기면 `failed`).
+  워치는 이 확인을 받은 뒤에만 표시를 바꾸고 햅틱을 울립니다. 누른 순간 낙관적으로 바꾸지 마십시오.
+- 워치는 서명·저장을 하지 않습니다. 메시지 형식은 `Sources/RemoteControl/RemoteCaptureProtocol.swift` 에 있고 앱·워치가 함께 컴파일합니다.
+- 워치가 꺼져 있을 때 남길 상태(`applicationContext`)는 쓰지 않습니다. 낡은 "녹화 중"을 보여 주지 않도록 워치가 켜질 때마다 새로 묻습니다.
+- 녹화 시작·정지에 소리를 내지 않습니다. 마이크로 증거 영상과 선녹화 버퍼에 들어갑니다.
+- 워치 문자열은 `Resources/Watch/Localizable.xcstrings` 에 있습니다. 워치↔폰 통신과 이중 탭은 실기기 확인이 필요합니다.
 - 잠금 상태 동작은 시뮬레이터로 검증할 수 없습니다. 실기기 확인이 필요합니다.
 
 ## 4. 증거 포맷을 건드릴 때
