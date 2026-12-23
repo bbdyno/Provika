@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Provika 오프라인 증거 패키지 검증기</title>
+  <meta
+    name="description"
+    content="Provika 사진·영상 증거 패키지(.zip 또는 폴더)를 서버 업로드 없이 브라우저 안에서 SHA-256 및 ECDSA P-256으로 검증합니다."
+  >
+  <link rel="stylesheet" href="./styles.css?v=2026083001">
+</head>
+<body data-page="verify">
+  <div class="site-shell">
+    <header class="topbar">
+      <a class="brand" href="./index.html" aria-label="Provika home">
+        <span class="brand-mark">
+          <img src="./assets/provika-icon.png" alt="Provika icon">
+        </span>
+        <span class="brand-text">PROVIKA</span>
+      </a>
+      <div class="topbar-actions">
+        <nav class="topnav">
+          <a href="./index.html" data-i18n="legal.nav.home">홈</a>
+          <a href="./verify.html" class="topnav-verify" aria-current="page" data-i18n="nav.verify">패키지 검증기</a>
+          <a href="./privacy.html" data-i18n="nav.privacy">개인정보 처리방침</a>
+          <a href="./terms.html" data-i18n="nav.terms">이용 약관</a>
+        </nav>
+        <div class="language-toggle" aria-label="Language selector">
+          <button type="button" class="lang-button is-active" data-lang-button="ko" aria-pressed="true">KR</button>
+          <button type="button" class="lang-button" data-lang-button="en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="verifier-page">
+      <section class="verifier-hero">
+        <div class="offline-pill">
+          <span class="offline-dot" aria-hidden="true"></span>
+          <span data-i18n="verify.badge">100% 브라우저 로컬 검증 · 서버 업로드 없음</span>
+        </div>
+        <p class="eyebrow" data-i18n="verify.eyebrow">OFFLINE WEBCRYPTO VERIFIER · V2 &amp; LEGACY V1</p>
+        <h1 class="verifier-title" data-i18n="verify.title">패키지 무결성과 전자서명을 브라우저에서 직접 확인합니다</h1>
+        <p class="section-copy" data-i18n="verify.body">
+          iPhone이나 Android용 Provika에서 내보낸 ZIP 파일, 압축을 푼 EvidencePackage 폴더, 또는 개별 파일(claim.json · signature.json · manifest.json · 원본 미디어)을 올려 검증하세요. 모든 해시 계산과 ECDSA P-256 검증은 사용자의 브라우저 메모리 안에서만 실행되며 외부로 전송되지 않습니다.
+        </p>
+      </section>
+
+      <section class="dropzone-card" id="verifier-dropzone" aria-label="Evidence package dropzone">
+        <p class="hero-note-kicker" data-i18n="verify.drop.kicker">LOCAL FILE INSPECTION</p>
+        <h2 class="dropzone-heading" data-i18n="verify.drop.title">여기에 내보낸 .zip 또는 패키지 폴더를 끌어다 놓으세요</h2>
+        <p class="dropzone-sub" data-i18n="verify.drop.body">
+          Evidence V2 사진·영상 패키지(.zip / 폴더 / 다중 파일) 및 Legacy V1(.mov + .json 사이드카) 형식을 모두 지원합니다.
+        </p>
+        <div class="dropzone-actions">
+          <button type="button" class="button button-primary" id="verifier-pick-files" data-i18n="verify.drop.pickFiles">ZIP 또는 파일 선택</button>
+          <button type="button" class="button button-secondary" id="verifier-pick-folder" data-i18n="verify.drop.pickFolder">패키지 폴더 선택</button>
+          <button type="button" class="button button-secondary" id="verifier-reset" hidden data-i18n="verify.drop.reset">결과 지우기</button>
+        </div>
+        <input
+          type="file"
+          id="verifier-file-input"
+          multiple
+          accept=".zip,.json,.jpg,.jpeg,.png,.heic,.mov,.mp4,.pdf"
+          hidden
+        >
+        <input
+          type="file"
+          id="verifier-folder-input"
+          webkitdirectory
+          directory
+          multiple
+          hidden
+        >
+        <p class="verifier-status" id="verifier-status" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <div id="verifier-result" class="verifier-result" hidden></div>
+
+      <section class="disclaimer-card">
+        <p class="trust-kicker" data-i18n="verify.disclaimer.kicker">TECHNICAL SCOPE &amp; LIMITATIONS</p>
+        <h2 data-i18n="verify.disclaimer.title">암호학적 검증이 확인하는 범위와 한계</h2>
+        <p data-i18n="verify.disclaimer.body">
+          이 검증기는 패키지가 생성된 이후 원본 미디어와 정규화된 클레임 바이트가 변경되지 않았는지, 그리고 공개키에 대응하는 개인키로 ECDSA P-256 서명이 생성되었는지만 기술적으로 확인합니다. 클레임에 기록된 시각과 위치는 기기가 보고한 관측값이며 사실 자체를 증명하지 않습니다. Android 하드웨어 키 증명서는 서명 키가 보안 하드웨어에서 생성되었다는 사실만 나타냅니다. 검증 통과가 촬영 내용의 진위나 수사기관·법원 등 특정 절차에서의 증거 채택을 보장하지 않습니다.
+        </p>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>© <span id="year"></span> Provika</p>
+      <div class="footer-links">
+        <a href="./index.html" data-i18n="legal.footer.home">홈으로</a>
+        <a href="./verify.html" data-i18n="footer.verify">패키지 검증기</a>
+        <a href="./privacy.html" data-i18n="footer.privacy">개인정보 처리방침</a>
+        <a href="./terms.html" data-i18n="footer.terms">이용 약관</a>
+        <a href="mailto:della.kimko@gmail.com">della.kimko@gmail.com</a>
+        <a href="https://github.com/bbdyno" target="_blank" rel="noreferrer">github.com/bbdyno</a>
+      </div>
+    </footer>
+  </div>
+
+  <script src="./app.js?v=2026083001"></script>
+  <script src="./verifier.js?v=2026083001"></script>
+</body>
+</html>

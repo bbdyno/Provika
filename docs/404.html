@@ -8,21 +8,25 @@
     name="description"
     content="Provika service page"
   >
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="/styles.css?v=2026083001">
 </head>
 <body data-page="404">
   <div class="site-shell site-shell-legal">
     <header class="topbar">
-      <a class="brand" href="./index.html" aria-label="Provika home">
+      <a class="brand" href="/index.html" aria-label="Provika home">
         <span class="brand-mark">
-          <img src="./assets/provika-icon.png" alt="Provika icon">
+          <img src="/assets/provika-icon.png" alt="Provika icon">
         </span>
         <span class="brand-text">PROVIKA</span>
       </a>
       <div class="topbar-actions">
+        <nav class="topnav">
+          <a href="/index.html" data-i18n="legal.nav.home">홈</a>
+          <a href="/verify.html" class="topnav-verify" data-i18n="nav.verify">패키지 검증기</a>
+        </nav>
         <div class="language-toggle" aria-label="Language selector">
-          <button type="button" class="lang-button is-active" data-lang-button="ko">KR</button>
-          <button type="button" class="lang-button" data-lang-button="en">EN</button>
+          <button type="button" class="lang-button is-active" data-lang-button="ko" aria-pressed="true">KR</button>
+          <button type="button" class="lang-button" data-lang-button="en" aria-pressed="false">EN</button>
         </div>
       </div>
     </header>
@@ -33,12 +37,12 @@
         <h1 data-i18n="404.title">요청한 페이지를 찾을 수 없습니다</h1>
         <p class="section-copy" data-i18n="404.body">주소를 다시 확인하거나 Provika 서비스 홈으로 이동해 주세요.</p>
         <div class="hero-actions">
-          <a class="button button-primary" href="./index.html" data-i18n="404.cta">홈으로 이동</a>
+          <a class="button button-primary" href="/index.html" data-i18n="404.cta">홈으로 이동</a>
         </div>
       </article>
     </main>
   </div>
 
-  <script src="./app.js?v=2026041901"></script>
+  <script src="/app.js?v=2026083001"></script>
 </body>
 </html>
