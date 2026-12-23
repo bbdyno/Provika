@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 enum AppTab: Int {
     case camera, gallery, settings
@@ -17,6 +18,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab
     @State private var lockedCaptureImportCoordinator: LockedCaptureImportCoordinator?
+    @State private var didRunStartupMaintenance = false
 
     init() {
         #if DEBUG
@@ -33,6 +35,13 @@ struct RootView: View {
         #endif
     }
 
+    private func runStartupMaintenanceIfNeeded() {
+        guard !didRunStartupMaintenance else { return }
+        didRunStartupMaintenance = true
+        _ = try? LegacyRecordingMigration().execute(in: modelContext)
+        _ = AutoDeleteService().runIfNeeded(in: modelContext)
+    }
+
     private func startLockedCaptureImport() {
         guard lockedCaptureImportCoordinator == nil else { return }
         let coordinator = LockedCaptureImportCoordinator(
@@ -40,6 +49,16 @@ struct RootView: View {
         )
         lockedCaptureImportCoordinator = coordinator
         coordinator.startObserving()
+    }
+
+    private func installRemoteTabSwitchHook() {
+        RemoteCaptureControl.shared.activateCameraTabIfPossible = {
+            guard UIApplication.shared.applicationState != .background else { return false }
+            if selectedTab != .camera {
+                selectedTab = .camera
+            }
+            return true
+        }
     }
 
     var body: some View {
@@ -75,24 +94,30 @@ struct RootView: View {
                 .accessibilityLabel(ProvikaStrings.Localizable.Tab.settings)
         }
         .tint(.red)
-        // 위젯·액션 버튼에서 녹화 시작 요청이 들어오면 카메라 탭으로 전환.
-        // 실제 녹화 트리거는 CameraView가 카메라 세션 준비 상태를 확인하고 수행.
-        .onChange(of: pendingLaunchAction.request) { _, request in
-            if request != nil {
+        // 위젯·액션 버튼에서 고유 티켓으로 촬영 요청이 들어오면 카메라 탭으로 전환한다.
+        .onChange(of: pendingLaunchAction.ticket) { _, ticket in
+            pendingLaunchAction.purgeIfExpired()
+            if ticket != nil, pendingLaunchAction.request != nil {
                 selectedTab = .camera
             }
         }
         .onAppear {
+            pendingLaunchAction.purgeIfExpired()
             if pendingLaunchAction.request != nil {
                 selectedTab = .camera
             }
+            runStartupMaintenanceIfNeeded()
             startLockedCaptureImport()
+            installRemoteTabSwitchHook()
         }
-        // 잠금 상태에서 찍은 촬영분은 보호 데이터가 풀린 뒤에야 봉인할 수 있다. 앱이 앞으로 올 때마다 다시 시도한다.
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 lockedCaptureImportCoordinator?.retryPendingImports()
             }
+        }
+        .onContinueUserActivity("com.bbdyno.app.provika.unlock-seal") { _ in
+            lockedCaptureImportCoordinator?.retryPendingImports()
+            selectedTab = .gallery
         }
     }
 }

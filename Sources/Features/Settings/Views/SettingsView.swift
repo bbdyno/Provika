@@ -33,6 +33,22 @@ struct SettingsView: View {
                             Text(duration.displayName).tag(duration)
                         }
                     }
+
+                    Toggle(ProvikaStrings.Localizable.Settings.detailBoost, isOn: $viewModel.detailBoost)
+                }
+
+                // 스마트 블랙박스 & 자동 감지
+                Section(ProvikaStrings.Localizable.Settings.Section.sentinel) {
+                    Toggle(ProvikaStrings.Localizable.Settings.keepScreenOn, isOn: $viewModel.keepScreenOn)
+                    Toggle(ProvikaStrings.Localizable.Settings.oledDimming, isOn: $viewModel.oledDimming)
+                    Toggle(ProvikaStrings.Localizable.Settings.autoPlateDetection, isOn: $viewModel.autoPlateDetection)
+                    Toggle(ProvikaStrings.Localizable.Settings.autoViolationRecording, isOn: $viewModel.autoViolationRecording)
+
+                    Picker(ProvikaStrings.Localizable.Settings.impactSensitivity, selection: $viewModel.impactSensitivity) {
+                        ForEach(SettingsViewModel.ImpactSensitivity.allCases, id: \.self) { sensitivity in
+                            Text(sensitivity.displayName).tag(sensitivity)
+                        }
+                    }
                 }
 
                 // 빠른 촬영
@@ -56,6 +72,16 @@ struct SettingsView: View {
 
                 // 저장소
                 Section(ProvikaStrings.Localizable.Settings.Section.storage) {
+                    HStack {
+                        Text(ProvikaStrings.Localizable.Settings.storageUsed)
+                        Spacer()
+                        Text(verbatim: viewModel.formattedStorageUsed)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(ProvikaStrings.Localizable.Settings.storageUsed)
+                    .accessibilityValue(viewModel.formattedStorageUsed)
+
                     Picker(ProvikaStrings.Localizable.Settings.autoDelete, selection: $viewModel.autoDeletePolicy) {
                         ForEach(SettingsViewModel.AutoDeletePolicy.allCases, id: \.self) { policy in
                             Text(policy.displayName).tag(policy)
@@ -103,6 +129,9 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle(ProvikaStrings.Localizable.Settings.title)
+            .onAppear {
+                viewModel.refreshStorageUsed()
+            }
             .sheet(isPresented: $showPublicKey) {
                 publicKeySheet
             }

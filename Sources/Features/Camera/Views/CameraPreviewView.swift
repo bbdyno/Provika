@@ -26,18 +26,27 @@ struct CameraPreviewView: UIViewRepresentable {
         )
         view.addGestureRecognizer(tapGesture)
 
-        if let physicalControl = ActiveAppPhysicalCaptureControl.registered(for: session) {
-            let interaction = physicalControl.makeInteraction()
-            view.addInteraction(interaction)
-            context.coordinator.captureEventInteraction = interaction
-        }
-
+        attachInteractionIfNeeded(to: view, context: context)
         return view
     }
 
     func updateUIView(_ uiView: PreviewUIView, context: Context) {
+        if uiView.previewLayer.session !== session {
+            uiView.previewLayer.session = session
+        }
         context.coordinator.onTapLocation = onTapLocation
         onPreviewLayerReady?(uiView.previewLayer)
+        attachInteractionIfNeeded(to: uiView, context: context)
+    }
+
+    private func attachInteractionIfNeeded(to view: PreviewUIView, context: Context) {
+        guard context.coordinator.captureEventInteraction == nil,
+              let physicalControl = ActiveAppPhysicalCaptureControl.registered(for: session) else {
+            return
+        }
+        let interaction = physicalControl.makeInteraction()
+        view.addInteraction(interaction)
+        context.coordinator.captureEventInteraction = interaction
     }
 
     func makeCoordinator() -> Coordinator {

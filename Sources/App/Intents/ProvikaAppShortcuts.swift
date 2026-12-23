@@ -11,19 +11,28 @@ struct ProvikaAppShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: StartRecordingIntent(),
-            phrases: ["Start recording with \(.applicationName)"],
+            phrases: [
+                "Start recording with \(.applicationName)",
+                "Record evidence with \(.applicationName)"
+            ],
             shortTitle: "intent.startRecording.title",
             systemImageName: "record.circle"
         )
         AppShortcut(
             intent: StopRecordingIntent(),
-            phrases: ["Stop recording with \(.applicationName)"],
+            phrases: [
+                "Stop recording with \(.applicationName)",
+                "End recording with \(.applicationName)"
+            ],
             shortTitle: "intent.stopRecording.title",
             systemImageName: "stop.circle"
         )
         AppShortcut(
             intent: CapturePhotoIntent(),
-            phrases: ["Capture photo evidence with \(.applicationName)"],
+            phrases: [
+                "Capture photo evidence with \(.applicationName)",
+                "Take evidence photo with \(.applicationName)"
+            ],
             shortTitle: "intent.capturePhoto.title",
             systemImageName: "camera.circle"
         )

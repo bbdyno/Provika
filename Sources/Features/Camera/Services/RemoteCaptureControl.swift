@@ -1,6 +1,6 @@
 import Foundation
 
-/// 화면 밖(Siri 정지 인텐트·워치 리모컨)에서 들어오는 시작·정지 명령을 지금 떠 있는 카메라에 전달한다.
+/// 화면 밖(Siri 정지 인텐트·워치 리모컨)에서 들어오는 시작·정지·사진·북마크 명령을 카메라에 전달한다.
 ///
 /// 명령을 받았다고 바로 성공을 돌려주지 않는다. 녹화 상태가 실제로 바뀐 것을 확인한 뒤에야
 /// `started`·`stopped` 를 돌려준다. 워치가 손목 햅틱으로 "녹화 중"을 알리는 근거가 이 확인이다.
@@ -12,10 +12,14 @@ final class RemoteCaptureControl {
         // 명령을 받아들였는지. 실제 상태 변화는 `update(_:)` 로 따로 들어온다.
         var start: (CaptureCommandSource) -> Bool
         var stop: (CaptureCommandSource) -> Bool
+        var capturePhoto: (CaptureCommandSource) async -> Bool = { _ in false }
+        var bookmark: (CaptureCommandSource) -> Bool = { _ in false }
     }
 
     private(set) var snapshot: RemoteCaptureSnapshot = .unavailable
     var onSnapshotChange: ((RemoteCaptureSnapshot) -> Void)?
+    /// 앱이 포그라운드의 다른 탭(갤러리·설정)에 있을 때 카메라 탭으로 전환해 세션을 준비시키는 훅.
+    var activateCameraTabIfPossible: (() -> Bool)?
 
     private var target: Target?
     private let confirmationTimeout: Duration
@@ -49,6 +53,9 @@ final class RemoteCaptureControl {
         case .status:
             return nil
         case .start:
+            if !snapshot.available, activateCameraTabIfPossible?() == true {
+                _ = await waitUntil { $0.available }
+            }
             guard let target, snapshot.available else { return .unavailable }
             guard !snapshot.recording else { return .alreadyRecording }
             guard target.start(source) else { return .busy }
@@ -58,6 +65,15 @@ final class RemoteCaptureControl {
             guard let target, snapshot.available, snapshot.recording else { return .notRecording }
             guard target.stop(source) else { return .busy }
             return await waitUntil { !$0.recording } ? .stopped : .failed
+        case .photo:
+            if !snapshot.available, activateCameraTabIfPossible?() == true {
+                _ = await waitUntil { $0.available }
+            }
+            guard let target, snapshot.available else { return .unavailable }
+            return await target.capturePhoto(source) ? .photoCaptured : .failed
+        case .bookmark:
+            guard let target, snapshot.available, snapshot.recording else { return .notRecording }
+            return target.bookmark(source) ? .bookmarked : .failed
         }
     }
 

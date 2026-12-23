@@ -8,7 +8,7 @@ import SwiftUI
 @main
 struct ProvikaWatchApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var model = WatchRemoteModel()
+    @State private var model = WatchRemoteModel.shared
 
     var body: some Scene {
         WindowGroup {

@@ -12,6 +12,8 @@ import Foundation
 enum RemoteCaptureCommand: String, Sendable {
     case start
     case stop
+    case photo
+    case bookmark
     case status
 }
 
@@ -20,21 +22,25 @@ enum RemoteCaptureOutcome: String, Sendable {
     case stopped
     case alreadyRecording
     case notRecording
-    // 폰에서 카메라 화면이 떠 있지 않아 명령을 받을 수 없다.
+    case photoCaptured
+    case bookmarked
+    // 폰에서 카메라 화면을 사용할 수 없어 명령을 받을 수 없다.
     case unavailable
     // 사진 촬영 등 다른 작업 중이라 명령을 받지 않았다.
     case busy
-    // 명령은 받았지만 정해진 시간 안에 녹화 상태가 바뀌지 않았다.
+    // 명령은 받았지만 정해진 시간 안에 상태가 바뀌지 않았다.
     case failed
 }
 
 struct RemoteCaptureSnapshot: Equatable, Sendable {
-    // 폰에서 카메라 화면이 떠 있어 명령을 받을 수 있는지.
+    // 폰에서 카메라 세션이 준비되어 명령을 받을 수 있는지.
     var available: Bool
     var recording: Bool
     var startedAt: Date?
+    // 현재 확보된 선녹화 버퍼 길이(초). 0이면 선녹화 꺼짐 또는 아직 미확보.
+    var preRollSeconds: Int = 0
 
-    static let unavailable = RemoteCaptureSnapshot(available: false, recording: false, startedAt: nil)
+    static let unavailable = RemoteCaptureSnapshot(available: false, recording: false, startedAt: nil, preRollSeconds: 0)
 }
 
 // WatchConnectivity 메시지는 프로퍼티 리스트 사전이어야 하므로 키와 기본 타입으로만 옮긴다.
@@ -44,6 +50,7 @@ enum RemoteCaptureMessage {
     static let availableKey = "available"
     static let recordingKey = "recording"
     static let startedAtKey = "startedAt"
+    static let preRollSecondsKey = "preRollSeconds"
 
     static func encode(_ command: RemoteCaptureCommand) -> [String: Any] {
         [commandKey: command.rawValue]
@@ -56,7 +63,8 @@ enum RemoteCaptureMessage {
     static func encode(_ snapshot: RemoteCaptureSnapshot, outcome: RemoteCaptureOutcome? = nil) -> [String: Any] {
         var message: [String: Any] = [
             availableKey: snapshot.available,
-            recordingKey: snapshot.recording
+            recordingKey: snapshot.recording,
+            preRollSecondsKey: snapshot.preRollSeconds
         ]
         if let startedAt = snapshot.startedAt {
             message[startedAtKey] = startedAt.timeIntervalSince1970
@@ -71,7 +79,13 @@ enum RemoteCaptureMessage {
         guard let available = message[availableKey] as? Bool,
               let recording = message[recordingKey] as? Bool else { return nil }
         let startedAt = (message[startedAtKey] as? TimeInterval).map(Date.init(timeIntervalSince1970:))
-        return RemoteCaptureSnapshot(available: available, recording: recording, startedAt: startedAt)
+        let preRollSeconds = (message[preRollSecondsKey] as? Int) ?? 0
+        return RemoteCaptureSnapshot(
+            available: available,
+            recording: recording,
+            startedAt: startedAt,
+            preRollSeconds: preRollSeconds
+        )
     }
 
     static func outcome(from message: [String: Any]) -> RemoteCaptureOutcome? {
@@ -83,6 +97,8 @@ enum RemoteCaptureMessage {
 enum RemoteCaptureFeedback: Equatable, Sendable {
     case started
     case stopped
+    case photoCaptured
+    case bookmarked
     case failed
     case none
 
@@ -96,6 +112,10 @@ enum RemoteCaptureFeedback: Equatable, Sendable {
         switch outcome {
         case .unavailable?, .busy?, .failed?:
             return .failed
+        case .photoCaptured?:
+            return .photoCaptured
+        case .bookmarked?:
+            return .bookmarked
         default:
             break
         }

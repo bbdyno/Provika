@@ -5,14 +5,13 @@
 
 import SwiftUI
 
-// 화면을 오래 보지 않아도 되도록 버튼 하나와 상태 한 줄만 둔다.
 struct RemoteCaptureView: View {
     @Environment(WatchRemoteModel.self) private var model
 
     private var isRecording: Bool { model.snapshot?.recording == true }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             Button(action: model.primaryAction) {
                 ZStack {
                     Circle()
@@ -34,14 +33,33 @@ struct RemoteCaptureView: View {
             }
             .buttonStyle(.plain)
             .disabled(!model.canSend)
-            // 이중 탭을 지원하는 모델에서는 손가락을 맞부딪혀 이 버튼을 누를 수 있다.
+            // 이중 탭(Double Tap)을 지원하는 모델에서는 손가락 제스처로 이 주 버튼을 누를 수 있다.
             .handGestureShortcut(.primaryAction)
             .accessibilityLabel(isRecording ? Text("watch.action.stop") : Text("watch.action.start"))
+
+            HStack(spacing: 10) {
+                Button(action: model.capturePhotoAction) {
+                    Image(systemName: "camera.fill")
+                        .font(.caption)
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(!model.canSend)
+                .accessibilityLabel(Text("watch.action.photo"))
+
+                Button(action: model.bookmarkAction) {
+                    Image(systemName: "bookmark.fill")
+                        .font(.caption)
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(!model.canBookmark)
+                .accessibilityLabel(Text("watch.action.bookmark"))
+            }
+            .controlSize(.mini)
 
             status
                 .font(.footnote)
                 .multilineTextAlignment(.center)
-                .lineLimit(3)
+                .lineLimit(2)
         }
         .padding(.horizontal, 4)
     }
@@ -51,6 +69,15 @@ struct RemoteCaptureView: View {
         if model.isSending {
             Text("watch.status.sending")
                 .foregroundStyle(.secondary)
+        } else if let banner = model.transientBanner {
+            switch banner {
+            case .photoSaved:
+                Text("watch.status.photoSaved")
+                    .foregroundStyle(.green)
+            case .bookmarked:
+                Text("watch.status.bookmarked")
+                    .foregroundStyle(.orange)
+            }
         } else if model.lastRequestFailed {
             Text("watch.status.failed")
                 .foregroundStyle(.yellow)
@@ -83,6 +110,9 @@ struct RemoteCaptureView: View {
                     }
                 }
                 .foregroundStyle(.red)
+            } else if snapshot.preRollSeconds > 0 {
+                Text("watch.status.prerecord \(snapshot.preRollSeconds)")
+                    .foregroundStyle(.orange)
             } else {
                 Text("watch.status.ready")
             }

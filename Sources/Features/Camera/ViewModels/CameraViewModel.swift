@@ -6,6 +6,7 @@
 //
 
 import AVFoundation
+import ImageIO
 import SwiftData
 import UIKit
 import os
@@ -13,35 +14,122 @@ import os
 @Observable
 @MainActor
 final class CameraViewModel {
+    static let lowStorageThresholdBytes: Int64 = 512 * 1024 * 1024
+    static let oledDimmingTimeoutSeconds: TimeInterval = 30.0
+    static let autoStopDurationSeconds: TimeInterval = 15.0
 
     var isFlashOn = false
     var cameraPermissionGranted = false
 
+    // 스마트 블랙박스 UX 상태
+    var keepScreenOnEnabled = SettingsViewModel.currentKeepScreenOn()
+    var oledDimmingEnabled = SettingsViewModel.currentOledDimming()
+    var detailBoostEnabled = SettingsViewModel.currentDetailBoost()
+    var autoPlateDetectionEnabled = SettingsViewModel.currentAutoPlateDetection()
+    var autoViolationRecordingEnabled = SettingsViewModel.currentAutoViolationRecording()
+    var impactSensitivity = SettingsViewModel.currentImpactSensitivity()
+
+    var isOledDimmed = false
+    var isLowStorage = false
+    var isThermalThrottled = false
+    var liveDetectedPlate: String?
+    var bookmarkFeedbackVisible = false
+    var sentinelTriggerBanner: String?
+
     let captureService = CaptureService()
+    let autoSentinelService = AutoSentinelService()
 
     // captureService가 @Observable이므로 SwiftUI는 아래 computed 프로퍼티 의존성을 그대로 추적한다.
     var isRecording: Bool { captureService.isRecording }
     var elapsedTime: TimeInterval { captureService.elapsedTime }
+    var preRollSeconds: Int { captureService.preRollSeconds }
 
     private let logger = Logger(subsystem: "com.bbdyno.app.provika", category: "CameraVM")
     private var locationManager: LocationManager?
     private var modelContext: ModelContext?
+    private var isConfigured = false
+    private var isCameraScreenActive = false
+    private var lastUserInteractionAt = Date()
+    private var pendingBookmarks: [EvidenceAssistMetadata.Bookmark] = []
+    @ObservationIgnored
+    private nonisolated(unsafe) var dashcamMonitorTimer: Timer?
+    private var plateClearTask: Task<Void, Never>?
+    private var bookmarkFeedbackTask: Task<Void, Never>?
+    private var sentinelBannerTask: Task<Void, Never>?
+    private var autoStopRecordingTask: Task<Void, Never>?
+    @ObservationIgnored
+    private nonisolated(unsafe) var settingsObserver: NSObjectProtocol?
+
     private(set) var photoEvidenceCoordinator: PhotoEvidenceVerticalSliceCoordinator?
     private(set) var activeAppPhysicalCaptureControl: ActiveAppPhysicalCaptureControl?
 
+    private static let isoFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    deinit {
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
+        dashcamMonitorTimer?.invalidate()
+    }
+
     func configure(locationManager: LocationManager, modelContext: ModelContext, photoEvidencePackageRoot: URL) {
+        guard !isConfigured else { return }
+        isConfigured = true
+
         self.locationManager = locationManager
         self.modelContext = modelContext
         captureService.locationManager = locationManager
 
-        captureService.onRecordingFinished = { [weak self] videoURL, sidecarURL, duration, hash in
-            self?.saveRecording(videoURL: videoURL, sidecarURL: sidecarURL, duration: duration, hash: hash)
+        captureService.onVideoEvidenceCaptured = { [weak self] packageDirectory, claim in
+            self?.persistVideoEvidenceRecord(packageDirectory: packageDirectory, claim: claim)
         }
+
+        let sentinel = autoSentinelService
+        captureService.onVideoFrameForVision = { pixelBuffer, pts, recOffset, recording in
+            sentinel.sampleFrameNonBlocking(
+                pixelBuffer,
+                presentationTimestamp: pts,
+                recordingOffsetSeconds: recOffset,
+                isRecording: recording
+            )
+        }
+
+        autoSentinelService.onPlateCandidateDetected = { [weak self] candidate in
+            self?.handleDetectedPlateCandidate(candidate)
+        }
+        autoSentinelService.onAutoRecordingTriggered = { [weak self] reason in
+            self?.handleAutoSentinelTrigger(reason)
+        }
+        autoSentinelService.onThermalThrottleChanged = { [weak self] throttled in
+            self?.isThermalThrottled = throttled
+        }
+
+        let pipeline = PhotoEvidenceCapturePipelineV2(rootDirectory: photoEvidencePackageRoot)
         photoEvidenceCoordinator = PhotoEvidenceVerticalSliceCoordinator(
-            captureService: captureService,
-            modelContext: modelContext,
-            packageRoot: photoEvidencePackageRoot
+            capture: { [weak self] completion in
+                guard let self else { return }
+                self.captureService.capturePhotoEvidence(using: pipeline) { outcome in
+                    Task { @MainActor [weak self] in
+                        completion(outcome)
+                        if case let .success(packageDirectory, claim) = outcome {
+                            self?.persistPhotoAssistMetadataIfNeeded(packageDirectory: packageDirectory, claim: claim)
+                        }
+                    }
+                }
+            },
+            persist: { claim, packageDirectory in
+                try PhotoEvidenceVerticalSliceCoordinator.persistRecord(
+                    claim: claim,
+                    packageDirectory: packageDirectory,
+                    modelContext: modelContext
+                )
+            }
         )
+
         let physicalControl = ActiveAppPhysicalCaptureControl(
             isBusy: { [weak self] in self?.photoEvidenceCoordinator?.state == .capturing },
             capturePhoto: { [weak self] in self?.capturePhotoDirect() },
@@ -50,20 +138,146 @@ final class CameraViewModel {
         )
         activeAppPhysicalCaptureControl = physicalControl
         ActiveAppPhysicalCaptureControl.register(physicalControl, for: captureService.session)
+
         // Siri 정지 인텐트·워치 리모컨도 화면 버튼과 같은 명령 경로를 탄다.
         RemoteCaptureControl.shared.attach(.init(
-            start: { [weak physicalControl] source in physicalControl?.performRemoteVideoStart(from: source) ?? false },
-            stop: { [weak physicalControl] source in physicalControl?.performRemoteVideoStop(from: source) ?? false }
+            start: { [weak self, weak physicalControl] source in
+                self?.cancelAutoStopOnManualInteraction()
+                self?.registerUserInteraction()
+                return physicalControl?.performRemoteVideoStart(from: source) ?? false
+            },
+            stop: { [weak self, weak physicalControl] source in
+                self?.cancelAutoStopOnManualInteraction()
+                self?.registerUserInteraction()
+                return physicalControl?.performRemoteVideoStop(from: source) ?? false
+            },
+            capturePhoto: { [weak self, weak physicalControl] source in
+                guard let self, let physicalControl else { return false }
+                self.registerUserInteraction()
+                guard physicalControl.performRemotePhoto(from: source) else { return false }
+                return await self.waitForPhotoCaptureCompletion()
+            },
+            bookmark: { [weak self] _ in
+                guard let self, self.isRecording else { return false }
+                self.addHighlightBookmark(
+                    kind: .watchRemote,
+                    label: ProvikaStrings.Localizable.Camera.Bookmark.label
+                )
+                return true
+            }
         ))
+
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: .provikaSettingsDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.reloadDashcamSettings()
+            }
+        }
+        reloadDashcamSettings()
     }
 
-    // 리모컨이 보는 카메라 상태. 화면이 떠 있고 세션이 돌 때만 명령을 받는다.
+    func reloadDashcamSettings() {
+        keepScreenOnEnabled = SettingsViewModel.currentKeepScreenOn()
+        oledDimmingEnabled = SettingsViewModel.currentOledDimming()
+        detailBoostEnabled = SettingsViewModel.currentDetailBoost()
+        autoPlateDetectionEnabled = SettingsViewModel.currentAutoPlateDetection()
+        autoViolationRecordingEnabled = SettingsViewModel.currentAutoViolationRecording()
+        impactSensitivity = SettingsViewModel.currentImpactSensitivity()
+
+        if !oledDimmingEnabled && isOledDimmed {
+            isOledDimmed = false
+        }
+        if !autoPlateDetectionEnabled {
+            liveDetectedPlate = nil
+        }
+
+        autoSentinelService.updateConfiguration(
+            autoPlateDetection: autoPlateDetectionEnabled,
+            autoViolationRecording: autoViolationRecordingEnabled,
+            impactSensitivity: impactSensitivity,
+            isMonitoringActive: isCameraScreenActive && cameraPermissionGranted
+        )
+        updateScreenIdleTimerPolicy()
+        checkLowStorageSpace()
+    }
+
+    func registerUserInteraction() {
+        lastUserInteractionAt = Date()
+        if isOledDimmed {
+            isOledDimmed = false
+        }
+    }
+
+    func updateScreenActivity(isActiveTab: Bool, scenePhaseActive: Bool) {
+        isCameraScreenActive = isActiveTab && scenePhaseActive
+        if !isCameraScreenActive {
+            isOledDimmed = false
+        } else {
+            lastUserInteractionAt = Date()
+        }
+        autoSentinelService.updateConfiguration(
+            autoPlateDetection: autoPlateDetectionEnabled,
+            autoViolationRecording: autoViolationRecordingEnabled,
+            impactSensitivity: impactSensitivity,
+            isMonitoringActive: isCameraScreenActive && cameraPermissionGranted
+        )
+        updateScreenIdleTimerPolicy()
+    }
+
+    func updateScreenIdleTimerPolicy() {
+        let shouldKeepAwake = isCameraScreenActive
+            && cameraPermissionGranted
+            && (keepScreenOnEnabled || isRecording || autoViolationRecordingEnabled)
+        UIApplication.shared.isIdleTimerDisabled = shouldKeepAwake
+    }
+
+    func checkLowStorageSpace() {
+        let homeURL = URL(fileURLWithPath: NSHomeDirectory())
+        if let values = try? homeURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let available = values.volumeAvailableCapacityForImportantUsage {
+            isLowStorage = available < Self.lowStorageThresholdBytes
+        }
+    }
+
+    func addManualBookmark() {
+        registerUserInteraction()
+        cancelAutoStopOnManualInteraction()
+        guard isRecording else { return }
+        let generator = UIImpactFeedbackGenerator(style: .medium)
+        generator.impactOccurred()
+        addHighlightBookmark(
+            kind: .manual,
+            label: ProvikaStrings.Localizable.Camera.Bookmark.label
+        )
+    }
+
+    func addHighlightBookmark(
+        kind: EvidenceAssistMetadata.Bookmark.Kind,
+        label: String,
+        explicitOffset: Double? = nil
+    ) {
+        let offset = explicitOffset ?? max(0, captureService.lastFlushedPreRollDuration + captureService.elapsedTime)
+        pendingBookmarks.append(.init(offsetSeconds: offset, kind: kind, label: label))
+
+        bookmarkFeedbackVisible = true
+        bookmarkFeedbackTask?.cancel()
+        bookmarkFeedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.bookmarkFeedbackVisible = false
+        }
+    }
+
     func remoteSnapshot(isActive: Bool) -> RemoteCaptureSnapshot {
         guard isActive, cameraPermissionGranted, captureService.isSessionRunning else { return .unavailable }
         return RemoteCaptureSnapshot(
             available: true,
             recording: isRecording,
-            startedAt: isRecording ? captureService.recordingStartTime : nil
+            startedAt: isRecording ? captureService.recordingStartTime : nil,
+            preRollSeconds: isRecording ? 0 : captureService.preRollSeconds
         )
     }
 
@@ -79,6 +293,7 @@ final class CameraViewModel {
                     if granted {
                         self?.setupCamera()
                     }
+                    self?.reloadDashcamSettings()
                 }
             }
         default:
@@ -87,14 +302,21 @@ final class CameraViewModel {
     }
 
     func toggleRecording() {
+        registerUserInteraction()
+        cancelAutoStopOnManualInteraction()
         activeAppPhysicalCaptureControl?.performOnScreenVideoToggle()
     }
 
     func capturePhotoEvidence() {
+        registerUserInteraction()
         activeAppPhysicalCaptureControl?.performOnScreenPhoto()
     }
 
-    // 외부 트리거로 열렸을 때 캡처 세션이 실제로 돌기 시작할 때까지 기다린다.
+    func syncPhysicalCaptureRecordingState() {
+        activeAppPhysicalCaptureControl?.syncRecordingState(isRecording)
+        updateScreenIdleTimerPolicy()
+    }
+
     func waitUntilSessionRunning(timeout: Duration = .seconds(5)) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while !captureService.isSessionRunning {
@@ -104,7 +326,17 @@ final class CameraViewModel {
         return true
     }
 
+    private func waitForPhotoCaptureCompletion(timeout: Duration = .seconds(5)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while photoEvidenceCoordinator?.state == .capturing {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        return photoEvidenceCoordinator?.state == .succeeded
+    }
+
     func perform(_ action: QuickLaunchAction) {
+        registerUserInteraction()
         switch action {
         case .startVideo:
             if !isRecording { toggleRecording() }
@@ -116,40 +348,65 @@ final class CameraViewModel {
     }
 
     func handlePinchZoom(scale: CGFloat, initialZoom: CGFloat) {
+        registerUserInteraction()
         let newFactor = initialZoom * scale
         captureService.setDisplayZoom(newFactor)
     }
 
     func handleTapFocus(at point: CGPoint) {
+        registerUserInteraction()
         captureService.focusAndExpose(at: point)
     }
 
     func toggleFlash() {
+        registerUserInteraction()
         isFlashOn = captureService.toggleFlash()
     }
 
     func onAppear() {
-        // App Store screenshot automation renders the real SwiftUI surface while
-        // skipping the simulator-only camera startup timeout. Production launches
-        // never include this argument and continue through the normal permission path.
+        isCameraScreenActive = true
+        lastUserInteractionAt = Date()
+        startDashcamMonitorTimerIfNeeded()
+        checkLowStorageSpace()
+
         if ProcessInfo.processInfo.arguments.contains("-ProvikaScreenshotMode") {
             cameraPermissionGranted = true
+            updateScreenIdleTimerPolicy()
             return
         }
         checkCameraPermission()
+        reloadDashcamSettings()
     }
 
     func onDisappear() {
+        isCameraScreenActive = false
+        isOledDimmed = false
+        autoStopRecordingTask?.cancel()
+        autoStopRecordingTask = nil
+        stopDashcamMonitorTimer()
         if isRecording {
             stopRecording()
         }
+        activeAppPhysicalCaptureControl?.syncRecordingState(false)
+        autoSentinelService.updateConfiguration(
+            autoPlateDetection: autoPlateDetectionEnabled,
+            autoViolationRecording: autoViolationRecordingEnabled,
+            impactSensitivity: impactSensitivity,
+            isMonitoringActive: false
+        )
+        UIApplication.shared.isIdleTimerDisabled = false
         captureService.stopSession()
     }
 
+    // MARK: - Private
+
     private func startRecording() {
+        pendingBookmarks.removeAll()
+        autoSentinelService.beginRecordingCaptureSession()
         let generator = UIImpactFeedbackGenerator(style: .heavy)
         generator.impactOccurred()
         captureService.startRecording()
+        updateScreenIdleTimerPolicy()
     }
 
     private func capturePhotoDirect() {
@@ -157,34 +414,175 @@ final class CameraViewModel {
     }
 
     private func stopRecording() {
+        autoStopRecordingTask?.cancel()
+        autoStopRecordingTask = nil
         let generator = UIImpactFeedbackGenerator(style: .heavy)
         generator.impactOccurred()
         captureService.stopRecording()
+        updateScreenIdleTimerPolicy()
     }
 
     private func setupCamera() {
         captureService.configureSession()
         captureService.startSession()
+        reloadDashcamSettings()
     }
 
-    private func saveRecording(videoURL: URL, sidecarURL: URL, duration: TimeInterval, hash: String) {
-        guard let modelContext else { return }
+    private func handleDetectedPlateCandidate(_ candidate: EvidenceAssistMetadata.PlateCandidate) {
+        guard autoPlateDetectionEnabled else { return }
+        liveDetectedPlate = candidate.text
+        plateClearTask?.cancel()
+        plateClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.liveDetectedPlate = nil
+        }
+    }
 
-        let loc = locationManager?.currentLocation
-        let startDate = captureService.recordingStartTime ?? Date()
+    private func handleAutoSentinelTrigger(_ reason: AutoSentinelService.TriggerReason) {
+        guard autoViolationRecordingEnabled,
+              isCameraScreenActive,
+              cameraPermissionGranted,
+              captureService.isSessionRunning,
+              !isRecording else {
+            return
+        }
 
-        let recording = Recording(
-            id: videoURL.deletingPathExtension().lastPathComponent,
-            createdAt: startDate,
-            duration: duration,
-            fileURL: videoURL,
-            sidecarURL: sidecarURL,
-            fileHash: hash,
-            startLatitude: loc?.coordinate.latitude,
-            startLongitude: loc?.coordinate.longitude
+        let reasonLabel: String
+        let bookmarkKind: EvidenceAssistMetadata.Bookmark.Kind
+        switch reason {
+        case .impact:
+            reasonLabel = ProvikaStrings.Localizable.Camera.Sentinel.Reason.impact
+            bookmarkKind = .autoImpact
+        case .motion:
+            reasonLabel = ProvikaStrings.Localizable.Camera.Sentinel.Reason.motion
+            bookmarkKind = .autoMotion
+        }
+
+        // 자동 녹화 시작 (선녹화 압축 버퍼가 함께 플러시된다)
+        guard activeAppPhysicalCaptureControl?.performRemoteVideoStart(from: .onScreen) == true else {
+            return
+        }
+
+        let preRollAnchor = Double(max(captureService.preRollSeconds, 0))
+        addHighlightBookmark(
+            kind: bookmarkKind,
+            label: reasonLabel,
+            explicitOffset: preRollAnchor
         )
 
-        modelContext.insert(recording)
-        logger.info("녹화 저장 완료: \(recording.id)")
+        sentinelTriggerBanner = ProvikaStrings.Localizable.Camera.Sentinel.triggered(reasonLabel)
+        sentinelBannerTask?.cancel()
+        sentinelBannerTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.sentinelTriggerBanner = nil
+        }
+
+        // 사용자가 수동으로 조작하지 않으면 15초 뒤 자동 정지 및 Evidence V2 봉인
+        autoStopRecordingTask?.cancel()
+        autoStopRecordingTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.autoStopDurationSeconds))
+            guard let self, !Task.isCancelled, self.isRecording else { return }
+            _ = self.activeAppPhysicalCaptureControl?.performRemoteVideoStop(from: .onScreen)
+            self.autoStopRecordingTask = nil
+        }
+    }
+
+    private func cancelAutoStopOnManualInteraction() {
+        autoStopRecordingTask?.cancel()
+        autoStopRecordingTask = nil
+    }
+
+    private func startDashcamMonitorTimerIfNeeded() {
+        guard dashcamMonitorTimer == nil else { return }
+        dashcamMonitorTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.evaluateDashcamIdleAndStorage()
+            }
+        }
+    }
+
+    private func stopDashcamMonitorTimer() {
+        dashcamMonitorTimer?.invalidate()
+        dashcamMonitorTimer = nil
+    }
+
+    private func evaluateDashcamIdleAndStorage() {
+        guard isCameraScreenActive else { return }
+        if oledDimmingEnabled,
+           captureService.isSessionRunning,
+           !isOledDimmed,
+           Date().timeIntervalSince(lastUserInteractionAt) >= Self.oledDimmingTimeoutSeconds {
+            isOledDimmed = true
+        }
+    }
+
+    private func persistPhotoAssistMetadataIfNeeded(packageDirectory: URL, claim: PhotoEvidenceClaimV2) {
+        guard autoPlateDetectionEnabled else { return }
+        let mediaURL = packageDirectory.appendingPathComponent(claim.media.fileName)
+        let key = EvidenceAssistStore.packageKey(forPackageID: claim.packageID)
+        Task.detached(priority: .utility) {
+            guard let source = CGImageSourceCreateWithURL(mediaURL as CFURL, nil),
+                  let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                return
+            }
+            let plates = LicensePlateDetector.recognizePlates(in: cgImage)
+            guard !plates.isEmpty else { return }
+            let assist = EvidenceAssistMetadata(
+                packageKey: key,
+                plateCandidates: plates,
+                bookmarks: [],
+                primaryROI: plates.first?.boundingBox
+            )
+            try? EvidenceAssistStore.save(assist)
+        }
+    }
+
+    private func persistVideoEvidenceRecord(packageDirectory: URL, claim: VideoEvidenceClaimV2) {
+        let capturedBookmarks = pendingBookmarks.sorted { $0.offsetSeconds < $1.offsetSeconds }
+        pendingBookmarks.removeAll()
+        let drainedVision = autoSentinelService.drainCapturedPlateCandidates()
+
+        let key = EvidenceAssistStore.packageKey(forPackageID: claim.packageID)
+        if !capturedBookmarks.isEmpty || !drainedVision.candidates.isEmpty || drainedVision.primaryROI != nil {
+            let assist = EvidenceAssistMetadata(
+                packageKey: key,
+                plateCandidates: drainedVision.candidates,
+                bookmarks: capturedBookmarks,
+                primaryROI: drainedVision.primaryROI
+            )
+            try? EvidenceAssistStore.save(assist)
+        }
+
+        checkLowStorageSpace()
+
+        guard let modelContext else { return }
+        let recordID = "video-package:\(claim.packageID.uuidString.lowercased())"
+        let capturedAt = Self.isoFormatter.date(from: claim.capture.deviceTimeUTC) ?? Date()
+        let durationSeconds = Double(claim.videoTrack.durationMilliseconds) / 1_000.0
+
+        let record = EvidenceRecord(
+            id: recordID,
+            schemaVersion: 2,
+            capturedAt: capturedAt,
+            evidenceKindRawValue: EvidenceKind.videoEvidence.rawValue,
+            verificationStateRawValue: EvidenceVerificationState.verified.rawValue,
+            packagePath: packageDirectory.path,
+            contentHash: claim.media.sha256,
+            duration: durationSeconds >= 0 ? durationSeconds : nil,
+            startLatitude: claim.location?.lat,
+            startLongitude: claim.location?.lng,
+            userNote: claim.context?.note
+        )
+
+        modelContext.insert(record)
+        do {
+            try modelContext.save()
+            logger.info("영상 증거 V2 저장 완료: \(recordID, privacy: .public)")
+        } catch {
+            modelContext.delete(record)
+            logger.error("영상 증거 V2 DB 저장 실패: \(error.localizedDescription)")
+        }
     }
 }

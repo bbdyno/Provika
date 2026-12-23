@@ -1,114 +1,222 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-    "Capture photo evidence with ${applicationName}" : {
-      "comment" : "zh-Hans translation is provisional and requires human approval.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Capture photo evidence with ${applicationName}"
+  "sourceLanguage": "en",
+  "strings": {
+    "Capture photo evidence with ${applicationName}": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capture photo evidence with ${applicationName}"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "${applicationName}で証拠写真を撮影"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}で証拠写真を撮影"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "${applicationName}로 사진 증거 촬영"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}로 사진 증거 촬영"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "用${applicationName}拍摄照片证据"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用${applicationName}拍摄照片证据"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用${applicationName}拍攝照片證據"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用${applicationName}拍攝照片證據"
           }
         }
       }
     },
-    "Start recording with ${applicationName}" : {
-      "comment" : "zh-Hans translation is provisional and requires human approval.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start recording with ${applicationName}"
+    "End recording with ${applicationName}": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End recording with ${applicationName}"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "${applicationName}で録画を開始"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}で録画を終了"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "${applicationName}로 녹화 시작"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}로 녹화 중지"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "用${applicationName}开始录制"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用${applicationName}结束录制"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用${applicationName}開始錄影"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用${applicationName}結束錄影"
           }
         }
       }
     },
-    "Stop recording with ${applicationName}" : {
-      "comment" : "zh-Hans translation is provisional and requires human approval.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stop recording with ${applicationName}"
+    "Record evidence with ${applicationName}": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record evidence with ${applicationName}"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "${applicationName}で録画を停止"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}で証拠を録画"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "${applicationName}로 녹화 정지"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}로 증거 녹화"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "用${applicationName}停止录制"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用${applicationName}录制证据"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "用${applicationName}停止錄影"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用${applicationName}錄製證據"
+          }
+        }
+      }
+    },
+    "Start recording with ${applicationName}": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start recording with ${applicationName}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}で録画を開始"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}로 녹화 시작"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用${applicationName}开始录制"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用${applicationName}開始錄影"
+          }
+        }
+      }
+    },
+    "Stop recording with ${applicationName}": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop recording with ${applicationName}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}で録画を停止"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}로 녹화 정지"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用${applicationName}停止录制"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用${applicationName}停止錄影"
+          }
+        }
+      }
+    },
+    "Take evidence photo with ${applicationName}": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take evidence photo with ${applicationName}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}で証拠写真を撮る"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}로 증거 사진 찍기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用${applicationName}拍证据照片"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用${applicationName}拍證據照片"
           }
         }
       }
     }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }

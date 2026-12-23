@@ -25,6 +25,7 @@ final class CaptureService: NSObject {
     let session = AVCaptureSession()
     var isSessionRunning = false
     var isRecording = false
+    var preRollSeconds: Int = 0
     var currentZoomFactor: CGFloat = 1.0
     var minZoomFactor: CGFloat = 1.0
     var maxZoomFactor: CGFloat = 5.0
@@ -38,7 +39,11 @@ final class CaptureService: NSObject {
     var recordingStartTime: Date?
     var elapsedTime: TimeInterval = 0
 
-    // 콜백 시그니처: (영상 URL, 사이드카 URL, duration, SHA-256 해시)
+    // Evidence V2 영상 봉인 완료 콜백: (패키지 디렉터리 URL, 검증된 VideoEvidenceClaimV2)
+    var onVideoEvidenceCaptured: ((URL, VideoEvidenceClaimV2) -> Void)?
+    // 비차단 온디바이스 Vision/모션 샘플링 훅: (원본 클린 CVPixelBuffer, PTS 초, 녹화 내 오프셋 초?, 녹화 중 여부)
+    var onVideoFrameForVision: ((CVPixelBuffer, TimeInterval, Double?, Bool) -> Void)?
+    // 레거시 콜백 호환 슬롯
     var onRecordingFinished: ((URL, URL, TimeInterval, String) -> Void)?
     var onPhotoCaptured: ((Result<PhotoEvidenceCaptureResultV2, PhotoCaptureErrorV2>) -> Void)?
 
@@ -49,6 +54,9 @@ final class CaptureService: NSObject {
     private var audioDeviceInput: AVCaptureDeviceInput?
     // 다른 클라이언트(통화·Siri·CarPlay)가 마이크를 가져가 오디오 입력만 떼어 둔 상태.
     private var audioInputSuspended = false
+    private var didActivateAudioSession = false
+    private var isConfigured = false
+    private var pendingQualityReconfigure = false
     // 사용자가 세션을 켜 둔 상태인지. 런타임 오류·인터럽션 뒤 재시작 여부를 이 값으로 판단한다.
     private var wantsSessionRunning = false
     private var lastRuntimeErrorRestart: Date?
@@ -60,6 +68,7 @@ final class CaptureService: NSObject {
     private var photoCaptureInFlight = false
     private var pendingPhotoCapture: ((Result<PhotoEvidenceCaptureResultV2, PhotoCaptureErrorV2>) -> Void)?
     private var pendingPhotoCaptureTime: Date?
+    private var pendingPhotoLocation: CLLocation?
 
     private let sessionQueue = DispatchQueue(label: "com.bbdyno.app.provika.capture")
     private let writerQueue = DispatchQueue(label: "com.bbdyno.app.provika.writer")
@@ -67,25 +76,47 @@ final class CaptureService: NSObject {
 
     private let videoWriter = VideoWriter()
     private let overlayRenderer = OverlayRenderer()
-    private let signatureService = SignatureService()
     let preRecordBuffer = PreRecordBuffer()
 
     private var cachedDeviceInfo = OverlayRenderer.DeviceInfo(model: "iPhone", appVersion: "1.0.0")
+    private var cachedDeviceModelName = "iPhone"
+    private var cachedSystemVersion = "iOS 18.0"
+    private var currentQuality: SettingsViewModel.VideoQuality = .hd1080p30
+    private var configuredQuality: SettingsViewModel.VideoQuality?
+    private var currentDetailBoost: Bool = false
+    private var configuredDetailBoost: Bool?
+    private var currentCodec: SettingsViewModel.VideoCodec = .hevc
+    private var overlayVisibility = OverlayVisibility()
+    private var manualFocusOverrideActive = false
+    private(set) var lastFlushedPreRollDuration: TimeInterval = 0
+
     private static let isoFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
         return formatter
     }()
 
-    private var locationTrack: [RecordingMetadata.LocationPoint] = []
-    private var lastLocationTrackTime: Date?
     private var recordingTimer: Timer?
     private weak var previewLayer: AVCaptureVideoPreviewLayer?
     // 캡처 파이프라인은 항상 포트레이트(90°) 고정. 방향 처리는 OverlayRenderer에서 CoreImage로 수행.
-    // 녹화 중에는 이 값이 잠겨 끝까지 유지된다.
+    // 녹화 시작 전에는 현재 기기 방향을 따라가며(가로 거치대 선녹화 지원), 녹화 중에는 시작 시점 방향으로 고정된다.
+    private var currentPreviewOrientation: CGImagePropertyOrientation = .up
     private var recordingOrientation: CGImagePropertyOrientation = .up
     private var latestVideoDimensions = CMVideoDimensions(width: 1080, height: 1920)
     private var recordedVideoDimensions = CMVideoDimensions(width: 1080, height: 1920)
+    private var recordingStartLocation: CLLocation?
+    private var recordingMicAuthorization: VideoMicrophoneAuthorization = .notDetermined
+    private var isRecordingPassthrough = false
+
+    override init() {
+        super.init()
+        preRecordBuffer.onBufferedSecondsChanged = { [weak self] seconds in
+            DispatchQueue.main.async {
+                self?.preRollSeconds = seconds
+            }
+        }
+    }
 
     deinit {
         sessionEventObservers.forEach(NotificationCenter.default.removeObserver)
@@ -98,21 +129,42 @@ final class CaptureService: NSObject {
     }
 
     func configureSession() {
-        // 설정에서 선녹화 버퍼 길이 반영
-        let preRecordSeconds = UserDefaults.standard.integer(forKey: "preRecordDuration")
-        preRecordBuffer.updateDuration(TimeInterval(preRecordSeconds))
+        let deviceName = UIDevice.current.name
+        let deviceModel = UIDevice.current.model
+        let sysVersion = "iOS \(UIDevice.current.systemVersion)"
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
 
-        // UIDevice.current.name은 메인 스레드 전용 — 한 번만 캐싱해서 writerQueue에서 안전하게 사용
-        cachedDeviceInfo = OverlayRenderer.DeviceInfo(
-            model: UIDevice.current.name,
-            appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        )
+        cachedDeviceInfo = OverlayRenderer.DeviceInfo(model: deviceName, appVersion: appVersion)
+        cachedDeviceModelName = deviceModel
+        cachedSystemVersion = sysVersion
 
         startObservingOrientationChangesIfNeeded()
+        refreshPreviewOrientationFromDevice()
         startObservingSessionEventsIfNeeded()
 
+        let quality = SettingsViewModel.currentVideoQuality()
+        let codec = SettingsViewModel.currentVideoCodec()
+        let preRecordSeconds = SettingsViewModel.currentPreRecordDuration().rawValue
+        let visibility = SettingsViewModel.currentOverlayVisibility()
+        let detailBoost = SettingsViewModel.currentDetailBoost()
+
+        applyLiveSettings(
+            quality: quality,
+            detailBoost: detailBoost,
+            codec: codec,
+            preRecordSeconds: preRecordSeconds,
+            visibility: visibility
+        )
+
         sessionQueue.async { [weak self] in
-            self?.setupSession()
+            guard let self else { return }
+            if !self.isConfigured {
+                self.setupSession()
+            } else if (self.configuredQuality != self.currentQuality || self.configuredDetailBoost != self.currentDetailBoost),
+                      !self.isRecording {
+                self.applyVideoQualityOnSessionQueue(self.currentQuality, detailBoost: self.currentDetailBoost)
+            }
+            self.syncAudioInputOnSessionQueue(forRecording: self.isRecording)
         }
     }
 
@@ -120,11 +172,13 @@ final class CaptureService: NSObject {
         sessionQueue.async { [weak self] in
             guard let self else { return }
             wantsSessionRunning = true
+            if !isConfigured {
+                setupSession()
+            }
+            syncAudioInputOnSessionQueue(forRecording: isRecording)
             guard !session.isRunning else { return }
             session.startRunning()
-            DispatchQueue.main.async {
-                self.isSessionRunning = self.session.isRunning
-            }
+            publishSessionRunningState()
             logger.info("캡처 세션 시작")
         }
     }
@@ -133,11 +187,11 @@ final class CaptureService: NSObject {
         sessionQueue.async { [weak self] in
             guard let self else { return }
             wantsSessionRunning = false
-            guard session.isRunning else { return }
-            session.stopRunning()
-            DispatchQueue.main.async {
-                self.isSessionRunning = self.session.isRunning
+            if session.isRunning {
+                session.stopRunning()
             }
+            deactivateAudioSessionOnStopIfAppropriate()
+            publishSessionRunningState()
             logger.info("캡처 세션 중지")
         }
     }
@@ -145,89 +199,206 @@ final class CaptureService: NSObject {
     func startRecording() {
         guard !isRecording else { return }
 
-        // 녹화 시작 순간의 기기 방향으로 결과물 orientation 결정 — 이 한 번의 스냅샷만 사용.
-        // 이후 기기가 회전해도 이 값은 바뀌지 않는다. 파이프라인도 건드리지 않아 hiccup 없음.
         let deviceOrientation = UIDevice.current.orientation.isValidInterfaceOrientation
             ? UIDevice.current.orientation
             : .portrait
         let orientation = imageOrientation(for: deviceOrientation)
-        recordingOrientation = orientation
+        let startLocation = locationManager?.currentLocation
 
-        let now = Date()
-        let videoURL = FileStorage.generateFileURL(for: now, extension: "mov")
-        let recordingDimensions = rotatedDimensions(of: latestVideoDimensions, for: orientation)
-        recordedVideoDimensions = recordingDimensions
+        // 마이크 권한이 미결정 상태이면 먼저 요청하고, 거부되어도 영상 전용 녹화로 끊김 없이 진행한다.
+        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        if micStatus == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
+                self?.beginRecordingPipeline(orientation: orientation, startLocation: startLocation)
+            }
+        } else {
+            beginRecordingPipeline(orientation: orientation, startLocation: startLocation)
+        }
+    }
 
-        let isPortraitRecording = (orientation == .up)
+    private func beginRecordingPipeline(
+        orientation: CGImagePropertyOrientation,
+        startLocation: CLLocation?
+    ) {
+        sessionQueue.async { [weak self] in
+            guard let self, !self.isRecording else { return }
+            // 선녹화가 꺼져 있어 지연 연결 상태였던 마이크 입력을 녹화 시작 시점에 활성화한다.
+            self.syncAudioInputOnSessionQueue(forRecording: true)
+            let micAuth = Self.mapMicrophoneAuthorization(AVCaptureDevice.authorizationStatus(for: .audio))
+            let hasAudioInput = (self.audioDeviceInput != nil)
+                && self.session.inputs.contains(where: { $0 == self.audioDeviceInput })
+                && !self.audioInputSuspended
 
-        writerQueue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try videoWriter.startWriting(
-                    to: videoURL,
-                    width: Int(recordingDimensions.width),
-                    height: Int(recordingDimensions.height),
-                    codec: .hevc
+            self.writerQueue.async { [weak self] in
+                guard let self, !self.isRecording else { return }
+                self.recordingOrientation = orientation
+                self.currentPreviewOrientation = orientation
+                self.recordingStartLocation = startLocation
+                self.recordingMicAuthorization = micAuth
+
+                let now = Date()
+                let packageRoot = FileStorage.videoEvidencePackageRoot
+                let stagedVideoURL = packageRoot.appendingPathComponent(
+                    ".recording-\(UUID().uuidString.lowercased()).mov",
+                    isDirectory: false
                 )
+                let recordingDimensions = self.rotatedDimensions(of: self.latestVideoDimensions, for: orientation)
+                self.recordedVideoDimensions = recordingDimensions
+                let avCodec: AVVideoCodecType = (self.currentCodec == .h264) ? .h264 : .hevc
 
-                // 선녹화 버퍼는 포트레이트로만 렌더되어 있어 가로 녹화엔 크기가 안 맞는다.
-                // 가로 녹화일 땐 버퍼를 버리고 현재 프레임부터 시작한다.
-                if isPortraitRecording {
-                    let buffered = preRecordBuffer.flush()
-                    for frame in buffered.video {
-                        videoWriter.appendVideoBuffer(frame.pixelBuffer, at: frame.time)
+                do {
+                    var startedWithPassthrough = false
+                    var flushedSpan: TimeInterval = 0
+                    if self.preRecordBuffer.isEnabled {
+                        let flushed = self.preRecordBuffer.flush()
+                        if !flushed.video.isEmpty,
+                           flushed.orientation == orientation,
+                           flushed.dimensions.width == recordingDimensions.width,
+                           flushed.dimensions.height == recordingDimensions.height,
+                           let formatDescription = flushed.formatDescription {
+                            try self.videoWriter.startWritingPassthrough(
+                                to: stagedVideoURL,
+                                videoFormatDescription: formatDescription,
+                                includeAudio: hasAudioInput
+                            )
+                            self.videoWriter.appendPreRecordedBuffers(
+                                video: flushed.video,
+                                audio: flushed.audio
+                            )
+                            if let first = flushed.video.first, let last = flushed.video.last {
+                                let firstSec = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(first))
+                                let lastSec = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(last))
+                                if firstSec.isFinite, lastSec.isFinite, lastSec >= firstSec {
+                                    flushedSpan = lastSec - firstSec
+                                }
+                            }
+                            startedWithPassthrough = true
+                        }
+                    } else {
+                        self.preRecordBuffer.clear()
                     }
-                    for audioBuffer in buffered.audio {
-                        videoWriter.appendAudioBuffer(audioBuffer)
+                    self.lastFlushedPreRollDuration = flushedSpan
+
+                    if !startedWithPassthrough {
+                        try self.videoWriter.startWriting(
+                            to: stagedVideoURL,
+                            width: Int(recordingDimensions.width),
+                            height: Int(recordingDimensions.height),
+                            codec: avCodec,
+                            includeAudio: hasAudioInput
+                        )
                     }
-                } else {
-                    preRecordBuffer.clear()
+
+                    self.isRecordingPassthrough = startedWithPassthrough
+                    self.recordingStartTime = now
+                    self.elapsedTime = 0
+                    self.isRecording = true
+
+                    DispatchQueue.main.async { [weak self] in
+                        self?.startTimer()
+                    }
+                    self.logger.info("녹화 시작: \(stagedVideoURL.lastPathComponent), passthrough=\(startedWithPassthrough)")
+                } catch {
+                    self.isRecordingPassthrough = false
+                    self.logger.error("녹화 시작 실패: \(error.localizedDescription)")
                 }
-
-                isRecording = true
-                recordingStartTime = now
-                elapsedTime = 0
-                locationTrack = []
-                lastLocationTrackTime = nil
-
-                DispatchQueue.main.async { [weak self] in
-                    self?.startTimer()
-                }
-
-                logger.info("녹화 시작: \(videoURL.lastPathComponent)")
-            } catch {
-                logger.error("녹화 시작 실패: \(error.localizedDescription)")
             }
         }
     }
 
     func stopRecording() {
         guard isRecording else { return }
-        isRecording = false
+        let capturedStartTime = recordingStartTime ?? Date()
+        let capturedLocation = recordingStartLocation
+        let capturedMicAuth = recordingMicAuthorization
         let finalDuration = elapsedTime
-        recordingOrientation = .up
+        isRecording = false
+        isRecordingPassthrough = false
 
         DispatchQueue.main.async { [weak self] in
             self?.stopTimer()
+            self?.refreshPreviewOrientationFromDevice()
         }
 
-        Task { [weak self] in
+        Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
-            guard let videoURL = await videoWriter.finishWriting() else {
-                logger.error("비디오 파일 저장 실패")
+            guard let stagedVideoURL = await self.videoWriter.finishWriting() else {
+                self.logger.error("비디오 파일 저장 실패")
+                self.afterRecordingCleanup()
                 return
             }
 
-            let sidecarURL = videoURL.deletingPathExtension().appendingPathExtension("json")
-            // 해시는 한 번만 계산해 사이드카와 콜백에 재사용
-            let hash = (try? HashCalculator.sha256(of: videoURL)) ?? ""
-            await saveSidecarJSON(videoURL: videoURL, sidecarURL: sidecarURL, hash: hash)
+            let finalizedAt = Date()
+            let asset = AVURLAsset(url: stagedVideoURL)
+            let actualHasAudioTrack = !((try? await asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty
+            let silentDecision: VideoSilentRecordingDecision = actualHasAudioTrack
+                ? .disallow
+                : .allowWhenMicrophoneDenied
+            let audioObservation = VideoAudioPermissionObservation(
+                microphoneAuthorization: capturedMicAuth,
+                silentRecordingDecision: silentDecision,
+                audioIncluded: actualHasAudioTrack
+            )
+            let claimLocation = Self.makeClaimLocation(from: capturedLocation)
 
-            await MainActor.run {
-                self.onRecordingFinished?(videoURL, sidecarURL, finalDuration, hash)
-                self.recordingStartTime = nil
-                self.elapsedTime = 0
+            let metadata = VideoEvidenceCaptureMetadataV2.current(
+                deviceModel: self.cachedDeviceModelName,
+                systemVersion: self.cachedSystemVersion
+            )
+            let pipeline = VideoEvidenceCapturePipelineV2(
+                rootDirectory: FileStorage.videoEvidencePackageRoot,
+                metadata: metadata
+            )
+            let input = VideoEvidenceCaptureInputV2(
+                stagedVideoURL: stagedVideoURL,
+                capturedAtUTC: Self.isoFormatter.string(from: capturedStartTime),
+                finalizedAtUTC: Self.isoFormatter.string(from: finalizedAt),
+                audioObservation: audioObservation,
+                location: claimLocation
+            )
+
+            let result = pipeline.publish(input)
+            switch result {
+            case let .completed(packageDirectory, derivativeEligible):
+                let claimURL = packageDirectory.appendingPathComponent("claim.json")
+                if let claimData = try? Data(contentsOf: claimURL),
+                   let claim = try? JSONDecoder().decode(VideoEvidenceClaimV2.self, from: claimData) {
+                    if derivativeEligible {
+                        let recordID = "video-package:\(claim.packageID.uuidString.lowercased())"
+                        let mediaURL = packageDirectory.appendingPathComponent(claim.media.fileName)
+                        _ = await EvidenceThumbnailStore.cacheVideoThumbnail(
+                            from: mediaURL,
+                            forRecordID: recordID
+                        )
+                    }
+                    await MainActor.run {
+                        self.onVideoEvidenceCaptured?(packageDirectory, claim)
+                        let mediaURL = packageDirectory.appendingPathComponent(claim.media.fileName)
+                        self.onRecordingFinished?(mediaURL, claimURL, finalDuration, claim.media.sha256)
+                    }
+                }
+            case let .failed(error):
+                self.logger.error("영상 증거 V2 봉인 실패: \(String(describing: error))")
             }
+
+            self.afterRecordingCleanup()
+        }
+    }
+
+    private func afterRecordingCleanup() {
+        DispatchQueue.main.async { [weak self] in
+            self?.recordingStartTime = nil
+            self?.elapsedTime = 0
+            self?.recordingStartLocation = nil
+        }
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if self.pendingQualityReconfigure {
+                self.pendingQualityReconfigure = false
+                self.applyVideoQualityOnSessionQueue(self.currentQuality, detailBoost: self.currentDetailBoost)
+            }
+            // 선녹화가 꺼져 있으면 녹화 종료 후 마이크 입력을 분리해 CarPlay·외부 오디오 간섭을 원천 차단한다.
+            self.syncAudioInputOnSessionQueue(forRecording: false)
         }
     }
 
@@ -244,6 +415,7 @@ final class CaptureService: NSObject {
 
         let callback = completion ?? onPhotoCaptured
         let captureTime = Date()
+        let snapshotLocation = locationManager?.currentLocation
         sessionQueue.async { [weak self] in
             guard let self, let photoOutput = self.photoOutput, self.session.isRunning else {
                 self?.finishPhotoCapture(.failure(.unavailable), callback: callback)
@@ -251,6 +423,7 @@ final class CaptureService: NSObject {
             }
             self.pendingPhotoCapture = callback
             self.pendingPhotoCaptureTime = captureTime
+            self.pendingPhotoLocation = snapshotLocation
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
             photoOutput.capturePhoto(with: settings, delegate: self)
         }
@@ -290,7 +463,6 @@ final class CaptureService: NSObject {
         }
     }
 
-    // UI 노출 배율(0.5x ~ 5.0x 등)로 줌 설정. 내부적으로 divisor를 곱해 device zoom으로 변환.
     func setDisplayZoom(_ display: CGFloat) {
         setZoom(display * displayZoomDivisor)
     }
@@ -300,6 +472,7 @@ final class CaptureService: NSObject {
 
         do {
             try device.lockForConfiguration()
+            manualFocusOverrideActive = true
 
             if device.isFocusPointOfInterestSupported && device.isFocusModeSupported(.autoFocus) {
                 device.focusPointOfInterest = point
@@ -313,7 +486,8 @@ final class CaptureService: NSObject {
 
             device.unlockForConfiguration()
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.manualFocusOverrideActive = false
                 self?.resetFocusAndExposure(device: device)
             }
         } catch {
@@ -334,9 +508,67 @@ final class CaptureService: NSObject {
         }
     }
 
-    // MARK: - Private
+    // MARK: - Settings Live Sync
 
-    // 후면 카메라 선택: 0.5x 지원을 위해 triple → dualWide → wideAngle 순으로 폴백
+    private func handleSettingsDidChange() {
+        let quality = SettingsViewModel.currentVideoQuality()
+        let codec = SettingsViewModel.currentVideoCodec()
+        let preRecordSeconds = SettingsViewModel.currentPreRecordDuration().rawValue
+        let visibility = SettingsViewModel.currentOverlayVisibility()
+        let detailBoost = SettingsViewModel.currentDetailBoost()
+
+        applyLiveSettings(
+            quality: quality,
+            detailBoost: detailBoost,
+            codec: codec,
+            preRecordSeconds: preRecordSeconds,
+            visibility: visibility
+        )
+
+        if preRecordSeconds > 0, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
+                self?.sessionQueue.async {
+                    guard let self else { return }
+                    self.syncAudioInputOnSessionQueue(forRecording: self.isRecording)
+                }
+            }
+        }
+
+        sessionQueue.async { [weak self] in
+            guard let self, self.isConfigured else { return }
+            if self.configuredQuality != quality || self.configuredDetailBoost != detailBoost {
+                if self.isRecording {
+                    self.pendingQualityReconfigure = true
+                } else {
+                    self.applyVideoQualityOnSessionQueue(quality, detailBoost: detailBoost)
+                }
+            }
+            self.syncAudioInputOnSessionQueue(forRecording: self.isRecording)
+        }
+    }
+
+    private func applyLiveSettings(
+        quality: SettingsViewModel.VideoQuality,
+        detailBoost: Bool,
+        codec: SettingsViewModel.VideoCodec,
+        preRecordSeconds: Int,
+        visibility: OverlayVisibility
+    ) {
+        let avCodec: AVVideoCodecType = (codec == .h264) ? .h264 : .hevc
+        let fps = detailBoost ? 60 : quality.targetFrameRate
+        writerQueue.async { [weak self] in
+            guard let self else { return }
+            self.currentQuality = quality
+            self.currentDetailBoost = detailBoost
+            self.currentCodec = codec
+            self.overlayVisibility = visibility
+            self.preRecordBuffer.updateConfiguration(codec: avCodec, frameRate: fps)
+            self.preRecordBuffer.updateDuration(TimeInterval(preRecordSeconds))
+        }
+    }
+
+    // MARK: - Private Session Setup
+
     private func selectBackCameraDevice() -> AVCaptureDevice? {
         if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
             return triple
@@ -348,14 +580,12 @@ final class CaptureService: NSObject {
     }
 
     private func setupSession() {
-        // 기본값(자동 구성)은 다른 앱과 섞이지 않는 오디오 세션을 만든다. 그러면 CarPlay 로 음악·내비 안내가
-        // 재생되는 순간 마이크를 빼앗겨 캡처 세션 전체가 멈추므로 직접 구성한다.
+        guard !isConfigured else { return }
+        // 자동 구성을 끄고 필요할 때만 직접 CarPlay 친화적인 오디오 세션을 활성화한다.
         session.automaticallyConfiguresApplicationAudioSession = false
-        configureAudioSession()
 
         session.beginConfiguration()
 
-        // 기존 입출력 제거 (중복 방지)
         for input in session.inputs {
             session.removeInput(input)
         }
@@ -365,15 +595,12 @@ final class CaptureService: NSObject {
 
         session.sessionPreset = .hd1920x1080
 
-        // 비디오 입력 — 0.5x(울트라와이드) 지원을 위해 가상 카메라 우선 선택
         guard let videoDevice = selectBackCameraDevice() else {
             logger.error("후면 카메라를 찾을 수 없음")
             session.commitConfiguration()
             return
         }
 
-        // 가상 카메라(triple/dualWide)는 내부 zoomFactor 1.0이 울트라와이드(UI 0.5x).
-        // switchOver 첫 값(통상 2.0)이 wide 렌즈 경계 = UI 1.0x.
         let divisor: CGFloat = {
             switch videoDevice.deviceType {
             case .builtInTripleCamera, .builtInDualWideCamera:
@@ -395,7 +622,6 @@ final class CaptureService: NSObject {
             return
         }
 
-        // 초기 줌을 UI 1.0x(= wide 렌즈)로 맞춘다
         do {
             try videoDevice.lockForConfiguration()
             videoDevice.videoZoomFactor = max(divisor, videoDevice.minAvailableVideoZoomFactor)
@@ -404,21 +630,6 @@ final class CaptureService: NSObject {
             logger.warning("초기 줌 설정 실패: \(error.localizedDescription)")
         }
 
-        // 오디오 입력
-        if let audioDevice = AVCaptureDevice.default(for: .audio) {
-            do {
-                let audioInput = try AVCaptureDeviceInput(device: audioDevice)
-                if session.canAddInput(audioInput) {
-                    session.addInput(audioInput)
-                    audioDeviceInput = audioInput
-                    audioInputSuspended = false
-                }
-            } catch {
-                logger.warning("오디오 입력 추가 실패: \(error.localizedDescription)")
-            }
-        }
-
-        // 비디오 데이터 출력
         let vOutput = AVCaptureVideoDataOutput()
         vOutput.setSampleBufferDelegate(self, queue: writerQueue)
         vOutput.videoSettings = [
@@ -431,23 +642,18 @@ final class CaptureService: NSObject {
             videoDataOutput = vOutput
         }
 
-        // 비디오 데이터 출력은 영원히 포트레이트(90°) 고정. 파이프라인을 재구성하면 hiccup이 생기므로
-        // 회전 처리는 OverlayRenderer에서 CIImage로 수행한다.
         if let connection = vOutput.connection(with: .video),
            connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
         }
 
-        // 오디오 데이터 출력
         let aOutput = AVCaptureAudioDataOutput()
         aOutput.setSampleBufferDelegate(self, queue: writerQueue)
-
         if session.canAddOutput(aOutput) {
             session.addOutput(aOutput)
             audioDataOutput = aOutput
         }
 
-        // Still-image output shares the session and leaves the video sample path unchanged.
         let pOutput = AVCapturePhotoOutput()
         if session.canAddOutput(pOutput) {
             session.addOutput(pOutput)
@@ -457,23 +663,11 @@ final class CaptureService: NSObject {
             logger.error("사진 출력 추가 실패")
         }
 
-        // 줌 범위 설정
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let device = videoDeviceInput?.device else { return }
-            self.displayZoomDivisor = divisor
-            self.minZoomFactor = device.minAvailableVideoZoomFactor
-            self.maxZoomFactor = min(device.maxAvailableVideoZoomFactor, divisor * 5.0)
-            self.currentZoomFactor = device.videoZoomFactor
+        if let connection = vOutput.connection(with: .video),
+           connection.isVideoStabilizationSupported {
+            connection.preferredVideoStabilizationMode = .cinematic
         }
 
-        // 안정화
-        if let connection = vOutput.connection(with: .video) {
-            if connection.isVideoStabilizationSupported {
-                connection.preferredVideoStabilizationMode = .cinematic
-            }
-        }
-
-        // 자동 포커스/노출
         if let device = videoDeviceInput?.device {
             do {
                 try device.lockForConfiguration()
@@ -490,30 +684,251 @@ final class CaptureService: NSObject {
         }
 
         session.commitConfiguration()
+        isConfigured = true
+
+        let targetQuality = SettingsViewModel.currentVideoQuality()
+        let targetDetailBoost = SettingsViewModel.currentDetailBoost()
+        applyVideoQualityOnSessionQueue(targetQuality, detailBoost: targetDetailBoost)
+
+        // 선녹화가 켜져 있을 때만 오디오 입력을 즉시 붙이고, 꺼져 있으면 프리뷰 중 마이크와 오디오 세션을 건드리지 않는다.
+        if preRecordBuffer.isEnabled, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
+                self?.sessionQueue.async {
+                    guard let self else { return }
+                    self.syncAudioInputOnSessionQueue(forRecording: self.isRecording)
+                }
+            }
+        } else {
+            syncAudioInputOnSessionQueue(forRecording: isRecording)
+        }
+
         DispatchQueue.main.async { [weak self] in
-            self?.lockPreviewToPortrait()
+            guard let self, let device = videoDeviceInput?.device else { return }
+            self.displayZoomDivisor = divisor
+            self.minZoomFactor = device.minAvailableVideoZoomFactor
+            self.maxZoomFactor = min(device.maxAvailableVideoZoomFactor, divisor * 5.0)
+            self.currentZoomFactor = device.videoZoomFactor
+            self.lockPreviewToPortrait()
         }
         logger.info("캡처 세션 구성 완료")
     }
 
-    // MARK: - 오디오 세션·인터럽션 복구
+    private func applyVideoQualityOnSessionQueue(
+        _ quality: SettingsViewModel.VideoQuality,
+        detailBoost: Bool
+    ) {
+        guard let device = videoDeviceInput?.device else { return }
 
-    // 차량·다른 앱의 오디오와 공존하도록 섞임을 허용한다. 통화용 블루투스(HFP)는 열지 않아
-    // 차량 블루투스가 통화 모드로 넘어가지 않게 한다.
-    private func configureAudioSession() {
-        let audioSession = AVAudioSession.sharedInstance()
+        session.beginConfiguration()
+        if detailBoost {
+            // Layer 1 미세 동작/번호판 디테일 부스트: 60fps 포맷을 우선 선택하고 야간 번호판 하이라이트 클리핑을 억제한다.
+            if quality == .uhd4K30, session.canSetSessionPreset(.hd4K3840x2160) {
+                session.sessionPreset = .hd4K3840x2160
+                configureFrameRate(on: device, targetFPS: 60, targetWidth: 3840, targetHeight: 2160, fallbackTo30: true)
+            } else {
+                if session.canSetSessionPreset(.hd1920x1080) {
+                    session.sessionPreset = .hd1920x1080
+                }
+                configureFrameRate(on: device, targetFPS: 60, targetWidth: 1920, targetHeight: 1080, fallbackTo30: true)
+            }
+        } else {
+            switch quality {
+            case .uhd4K30:
+                if session.canSetSessionPreset(.hd4K3840x2160) {
+                    session.sessionPreset = .hd4K3840x2160
+                } else if session.canSetSessionPreset(.hd1920x1080) {
+                    session.sessionPreset = .hd1920x1080
+                }
+                configureFrameRate(on: device, targetFPS: 30, targetWidth: nil, targetHeight: nil, fallbackTo30: false)
+            case .hd1080p60:
+                if session.canSetSessionPreset(.hd1920x1080) {
+                    session.sessionPreset = .hd1920x1080
+                }
+                configureFrameRate(on: device, targetFPS: 60, targetWidth: 1920, targetHeight: 1080, fallbackTo30: true)
+            case .hd1080p30:
+                if session.canSetSessionPreset(.hd1920x1080) {
+                    session.sessionPreset = .hd1920x1080
+                }
+                configureFrameRate(on: device, targetFPS: 30, targetWidth: nil, targetHeight: nil, fallbackTo30: false)
+            }
+        }
+
+        if let vOutput = videoDataOutput,
+           let connection = vOutput.connection(with: .video),
+           connection.isVideoRotationAngleSupported(90) {
+            connection.videoRotationAngle = 90
+        }
+        session.commitConfiguration()
+        applyDetailBoostOpticsOnDevice(device, enabled: detailBoost)
+        configuredQuality = quality
+        configuredDetailBoost = detailBoost
+
+        writerQueue.async { [weak self] in
+            self?.overlayRenderer.invalidateCaches()
+            self?.preRecordBuffer.clear(invalidateEncoder: true)
+        }
+    }
+
+    private func applyDetailBoostOpticsOnDevice(_ device: AVCaptureDevice, enabled: Bool) {
         do {
-            try audioSession.setCategory(
-                .playAndRecord,
-                mode: .videoRecording,
-                options: [.mixWithOthers, .allowBluetoothA2DP, .defaultToSpeaker]
-            )
-            try audioSession.setActive(true)
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+
+            let desiredBias: Float = enabled ? -0.35 : 0.0
+            let clampedBias = min(max(desiredBias, device.minExposureTargetBias), device.maxExposureTargetBias)
+            device.setExposureTargetBias(clampedBias, completionHandler: nil)
+
+            if !manualFocusOverrideActive {
+                let targetPOI = enabled ? CGPoint(x: 0.5, y: 0.58) : CGPoint(x: 0.5, y: 0.5)
+                if device.isFocusPointOfInterestSupported && device.isFocusModeSupported(.continuousAutoFocus) {
+                    device.focusPointOfInterest = targetPOI
+                    device.focusMode = .continuousAutoFocus
+                }
+                if device.isExposurePointOfInterestSupported && device.isExposureModeSupported(.continuousAutoExposure) {
+                    device.exposurePointOfInterest = targetPOI
+                    device.exposureMode = .continuousAutoExposure
+                }
+            }
         } catch {
-            // 통화 중에는 활성화가 실패할 수 있다. 이때는 인터럽션 처리에서 오디오 입력만 떼어 낸다.
+            logger.warning("디테일 부스트 노출/초점 바이어스 설정 실패: \(error.localizedDescription)")
+        }
+    }
+
+    private func configureFrameRate(
+        on device: AVCaptureDevice,
+        targetFPS: Int,
+        targetWidth: Int32?,
+        targetHeight: Int32?,
+        fallbackTo30: Bool
+    ) {
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+
+            if let targetWidth, let targetHeight, targetFPS >= 60 {
+                let currentSubType = CMFormatDescriptionGetMediaSubType(device.activeFormat.formatDescription)
+                let matchingFormats = device.formats.filter { format in
+                    let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+                    let supportsFPS = format.videoSupportedFrameRateRanges.contains {
+                        $0.maxFrameRate >= Double(targetFPS) - 0.1
+                    }
+                    return dims.width == targetWidth && dims.height == targetHeight && supportsFPS
+                }
+                if let preferred = matchingFormats.first(where: {
+                    CMFormatDescriptionGetMediaSubType($0.formatDescription) == currentSubType
+                }) ?? matchingFormats.first {
+                    device.activeFormat = preferred
+                }
+            }
+
+            let desiredFPS = Double(targetFPS)
+            if device.activeFormat.videoSupportedFrameRateRanges.contains(where: {
+                $0.minFrameRate <= desiredFPS && $0.maxFrameRate >= desiredFPS - 0.1
+            }) {
+                let duration = CMTime(value: 1, timescale: CMTimeScale(targetFPS))
+                device.activeVideoMinFrameDuration = duration
+                device.activeVideoMaxFrameDuration = duration
+            } else if fallbackTo30,
+                      device.activeFormat.videoSupportedFrameRateRanges.contains(where: {
+                          $0.minFrameRate <= 30.0 && $0.maxFrameRate >= 29.9
+                      }) {
+                let duration = CMTime(value: 1, timescale: 30)
+                device.activeVideoMinFrameDuration = duration
+                device.activeVideoMaxFrameDuration = duration
+            }
+        } catch {
+            logger.warning("프레임률 구성 실패: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - 오디오 세션·지연 마이크 연결·인터럽션 복구
+
+    /// 선녹화 또는 실제 녹화가 필요할 때만 오디오 입력과 CarPlay 공존형 `AVAudioSession`을 활성화한다.
+    private func syncAudioInputOnSessionQueue(forRecording recordingIntent: Bool) {
+        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        let needsAudio = CaptureSessionRecoveryPolicy.shouldActivateAudioCapture(
+            isRecording: recordingIntent || isRecording,
+            preRecordEnabled: preRecordBuffer.isEnabled,
+            microphoneAuthorization: micStatus
+        )
+
+        if needsAudio {
+            guard !audioInputSuspended else { return }
+            configureAudioSessionAndActivate()
+            attachAudioInputIfNeeded()
+        } else if !isRecording && !recordingIntent {
+            detachAudioInputIfAttached()
+            deactivateAudioSessionOnStopIfAppropriate()
+        }
+    }
+
+    private func attachAudioInputIfNeeded() {
+        if let existing = audioDeviceInput, session.inputs.contains(existing) {
+            return
+        }
+        guard let audioDevice = AVCaptureDevice.default(for: .audio) else { return }
+        do {
+            let input = try AVCaptureDeviceInput(device: audioDevice)
+            session.beginConfiguration()
+            if session.canAddInput(input) {
+                session.addInput(input)
+                audioDeviceInput = input
+                audioInputSuspended = false
+                logger.info("지연 오디오 입력 연결 완료")
+            }
+            session.commitConfiguration()
+        } catch {
+            logger.warning("지연 오디오 입력 연결 실패: \(error.localizedDescription)")
+        }
+    }
+
+    private func detachAudioInputIfAttached() {
+        guard let existing = audioDeviceInput, session.inputs.contains(existing) else { return }
+        session.beginConfiguration()
+        session.removeInput(existing)
+        session.commitConfiguration()
+        audioDeviceInput = nil
+        audioInputSuspended = false
+        logger.info("유휴 상태에서 오디오 입력 분리")
+    }
+
+    // 차량·다른 앱의 오디오와 공존하도록 섞임을 허용한다.
+    // CarPlay 연결 시 `.defaultToSpeaker`를 빼고 `.default` 모드를 쓰며, `setActive(true)` 전에 내장 마이크를 먼저 지정한다.
+    private func configureAudioSessionAndActivate() {
+        let audioSession = AVAudioSession.sharedInstance()
+        let outputs = audioSession.currentRoute.outputs.map(\.portType)
+        let options = CaptureSessionRecoveryPolicy.audioSessionOptions(currentOutputs: outputs)
+        let mode = CaptureSessionRecoveryPolicy.audioSessionMode(currentOutputs: outputs)
+
+        do {
+            try audioSession.setCategory(.playAndRecord, mode: mode, options: options)
+            applyPreferredMicrophone()
+            if !didActivateAudioSession {
+                try audioSession.setActive(true)
+                didActivateAudioSession = true
+            }
+            applyPreferredMicrophone()
+        } catch {
             logger.warning("오디오 세션 구성 실패: \(error.localizedDescription)")
         }
-        applyPreferredMicrophone()
+    }
+
+    private func deactivateAudioSessionOnStopIfAppropriate() {
+        let audioSession = AVAudioSession.sharedInstance()
+        guard CaptureSessionRecoveryPolicy.shouldDeactivateAudioSessionOnStop(
+            didActivateAudioSession: didActivateAudioSession,
+            isOtherAudioPlaying: audioSession.isOtherAudioPlaying,
+            secondaryAudioShouldBeSilencedHint: audioSession.secondaryAudioShouldBeSilencedHint
+        ) else {
+            return
+        }
+        do {
+            try audioSession.setActive(false, options: [.notifyOthersOnDeactivation])
+            didActivateAudioSession = false
+        } catch {
+            // 녹화 종료 직후 리소스가 아직 해제 중일 수 있으므로 조용히 넘긴다.
+            didActivateAudioSession = false
+        }
     }
 
     private func applyPreferredMicrophone() {
@@ -552,7 +967,13 @@ final class CaptureService: NSObject {
             ) { [weak self] in self?.handleAudioRouteChange($0) },
             center.addObserver(
                 forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
-            ) { [weak self] _ in self?.recoverSession(reason: "앱 활성화") }
+            ) { [weak self] _ in self?.recoverSession(reason: "앱 활성화") },
+            center.addObserver(
+                forName: UIDevice.orientationDidChangeNotification, object: nil, queue: nil
+            ) { [weak self] _ in self?.refreshPreviewOrientationFromDevice() },
+            center.addObserver(
+                forName: .provikaSettingsDidChange, object: nil, queue: nil
+            ) { [weak self] _ in self?.handleSettingsDidChange() }
         ]
     }
 
@@ -584,7 +1005,8 @@ final class CaptureService: NSObject {
             ) else { return }
             lastRuntimeErrorRestart = now
             if error?.code == .mediaServicesWereReset {
-                configureAudioSession()
+                didActivateAudioSession = false
+                syncAudioInputOnSessionQueue(forRecording: isRecording)
             }
             session.startRunning()
             logger.info("런타임 오류 후 캡처 세션 재시작")
@@ -602,12 +1024,15 @@ final class CaptureService: NSObject {
         let reason = rawReason.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
         guard CaptureSessionRecoveryPolicy.shouldReapplyPreferredInput(after: reason) else { return }
         sessionQueue.async { [weak self] in
-            self?.applyPreferredMicrophone()
+            guard let self else { return }
+            if self.didActivateAudioSession {
+                self.configureAudioSessionAndActivate()
+            } else {
+                self.applyPreferredMicrophone()
+            }
         }
     }
 
-    // sessionQueue 전용. 마이크만 빼앗긴 경우 오디오 입력을 떼어 영상 캡처를 살린다.
-    // 그 구간의 오디오는 기록되지 않으며, 없는 소리를 채워 넣지 않는다.
     private func suspendAudioInput() {
         guard let audioDeviceInput, session.inputs.contains(audioDeviceInput) else { return }
         session.beginConfiguration()
@@ -620,17 +1045,10 @@ final class CaptureService: NSObject {
         }
     }
 
-    // sessionQueue 전용. 마이크가 아직 점유 중이면 다시 인터럽션이 와서 suspendAudioInput 으로 돌아간다.
     private func restoreAudioInputIfNeeded() {
-        guard audioInputSuspended, let audioDeviceInput else { return }
-        configureAudioSession()
-        session.beginConfiguration()
-        if session.canAddInput(audioDeviceInput) {
-            session.addInput(audioDeviceInput)
-            audioInputSuspended = false
-            logger.info("오디오 입력 복구")
-        }
-        session.commitConfiguration()
+        guard audioInputSuspended else { return }
+        audioInputSuspended = false
+        syncAudioInputOnSessionQueue(forRecording: isRecording)
     }
 
     private func recoverSession(reason: String) {
@@ -652,14 +1070,23 @@ final class CaptureService: NSObject {
         }
     }
 
-    // 회전 알림 구독 없이 UIDevice.current.orientation만 유효하게 한다.
-    // 알림마다 캡처 회전을 건드리면 AVCapture 파이프라인이 재구성되며 프리뷰가 멈칫거리므로
-    // 회전은 녹화 시작 순간에만 결정한다.
     private func startObservingOrientationChangesIfNeeded() {
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
     }
 
-    // 프리뷰 connection은 세션 구성이 끝나야 형성되므로, attach·session 구성 후에 재적용한다.
+    private func refreshPreviewOrientationFromDevice() {
+        let deviceOrientation = UIDevice.current.orientation
+        guard deviceOrientation.isValidInterfaceOrientation else { return }
+        let mapped = imageOrientation(for: deviceOrientation)
+        writerQueue.async { [weak self] in
+            guard let self else { return }
+            self.currentPreviewOrientation = mapped
+            if !self.isRecording {
+                self.preRecordBuffer.updateOrientationIfIdle(mapped)
+            }
+        }
+    }
+
     private func lockPreviewToPortrait() {
         guard let connection = previewLayer?.connection,
               connection.isVideoRotationAngleSupported(90) else { return }
@@ -668,8 +1095,6 @@ final class CaptureService: NSObject {
         }
     }
 
-    // UIDeviceOrientation → CIImage 회전용 EXIF orientation.
-    // 포트레이트 프레임을 해당 orientation으로 회전시키면 "하늘이 위"인 올바른 출력이 된다.
     private func imageOrientation(for orientation: UIDeviceOrientation) -> CGImagePropertyOrientation {
         switch orientation {
         case .portrait:
@@ -685,7 +1110,6 @@ final class CaptureService: NSObject {
         }
     }
 
-    // 회전 적용 시 W/H가 바뀌는지 여부에 따라 출력 프레임 크기를 계산.
     private func rotatedDimensions(
         of base: CMVideoDimensions,
         for orientation: CGImagePropertyOrientation
@@ -700,12 +1124,20 @@ final class CaptureService: NSObject {
     }
 
     private func resetFocusAndExposure(device: AVCaptureDevice) {
+        let boost = currentDetailBoost
+        let targetPOI = boost ? CGPoint(x: 0.5, y: 0.58) : CGPoint(x: 0.5, y: 0.5)
         do {
             try device.lockForConfiguration()
             if device.isFocusModeSupported(.continuousAutoFocus) {
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = targetPOI
+                }
                 device.focusMode = .continuousAutoFocus
             }
             if device.isExposureModeSupported(.continuousAutoExposure) {
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = targetPOI
+                }
                 device.exposureMode = .continuousAutoExposure
             }
             device.unlockForConfiguration()
@@ -715,6 +1147,7 @@ final class CaptureService: NSObject {
     }
 
     private func startTimer() {
+        recordingTimer?.invalidate()
         recordingTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self, let start = recordingStartTime else { return }
             self.elapsedTime = Date().timeIntervalSince(start)
@@ -726,66 +1159,27 @@ final class CaptureService: NSObject {
         recordingTimer = nil
     }
 
-    private func saveSidecarJSON(videoURL: URL, sidecarURL: URL, hash: String) async {
-        let model = await MainActor.run { UIDevice.current.name }
-        let systemVersion = await MainActor.run { UIDevice.current.systemVersion }
-        let vendorId = await MainActor.run { UIDevice.current.identifierForVendor?.uuidString }
-
-        let device = RecordingMetadata.DeviceInfo(
-            model: model,
-            systemVersion: "iOS \(systemVersion)",
-            identifierForVendor: vendorId
-        )
-
-        let startDate = recordingStartTime ?? Date()
-        let id = videoURL.deletingPathExtension().lastPathComponent
-
-        var metadata = RecordingMetadata.create(
-            id: id,
-            device: device,
-            resolution: "\(recordedVideoDimensions.width)x\(recordedVideoDimensions.height)",
-            frameRate: 30,
-            codec: "hevc",
-            startedAt: startDate
-        )
-        metadata.locationTrack = locationTrack
-
-        if !hash.isEmpty {
-            logger.info("SHA-256 해시: \(hash)")
-            do {
-                let hashData = Data(hash.utf8)
-                let signature = try signatureService.sign(data: hashData)
-                let publicKeyPEM = try signatureService.publicKeyPEM()
-
-                metadata.integrity = RecordingMetadata.IntegrityInfo(
-                    algorithm: "SHA-256",
-                    hash: hash,
-                    signatureAlgorithm: "ECDSA-P256-SHA256",
-                    signature: signature.base64EncodedString(),
-                    publicKey: publicKeyPEM
-                )
-            } catch {
-                logger.error("서명 실패: \(error.localizedDescription)")
-                metadata.integrity = RecordingMetadata.IntegrityInfo(
-                    algorithm: "SHA-256",
-                    hash: hash,
-                    signatureAlgorithm: nil,
-                    signature: nil,
-                    publicKey: nil
-                )
-            }
+    static func mapMicrophoneAuthorization(_ status: AVAuthorizationStatus) -> VideoMicrophoneAuthorization {
+        switch status {
+        case .authorized: return .authorized
+        case .denied: return .denied
+        case .restricted: return .restricted
+        case .notDetermined: return .notDetermined
+        @unknown default: return .denied
         }
+    }
 
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-
-        do {
-            let data = try encoder.encode(metadata)
-            try data.write(to: sidecarURL)
-            logger.info("사이드카 JSON 저장: \(sidecarURL.lastPathComponent)")
-        } catch {
-            logger.error("사이드카 JSON 저장 실패: \(error.localizedDescription)")
-        }
+    static func makeClaimLocation(from location: CLLocation?) -> PhotoEvidenceClaimV2.Location? {
+        guard let location, location.horizontalAccuracy >= 0 else { return nil }
+        return PhotoEvidenceClaimV2.Location(
+            lat: location.coordinate.latitude,
+            lng: location.coordinate.longitude,
+            horizontalAccuracyMeters: location.horizontalAccuracy,
+            altitudeMeters: location.verticalAccuracy >= 0 ? location.altitude : nil,
+            verticalAccuracyMeters: location.verticalAccuracy >= 0 ? location.verticalAccuracy : nil,
+            headingDegrees: location.course >= 0 ? location.course : nil,
+            speedMetersPerSecond: location.speed >= 0 ? location.speed : nil
+        )
     }
 }
 
@@ -799,28 +1193,65 @@ extension CaptureService: AVCapturePhotoCaptureDelegate {
     ) {
         let callback = pendingPhotoCapture
         let capturedAt = pendingPhotoCaptureTime ?? Date()
+        let capturedLocation = pendingPhotoLocation
         pendingPhotoCapture = nil
         pendingPhotoCaptureTime = nil
+        pendingPhotoLocation = nil
 
         guard error == nil else {
             finishPhotoCapture(.failure(.captureFailed), callback: callback)
             return
         }
-        guard let fileData = photo.fileDataRepresentation() else {
+        guard let rawFileData = photo.fileDataRepresentation() else {
             finishPhotoCapture(.failure(.noFileData), callback: callback)
             return
         }
-        guard let source = CGImageSourceCreateWithData(fileData as CFData, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-              width > 0, height > 0 else {
+
+        let visibilitySnapshot = SettingsViewModel.currentOverlayVisibility()
+        let deviceSnapshot = cachedDeviceInfo
+        var finalData = rawFileData
+        var finalWidth: Int?
+        var finalHeight: Int?
+
+        if visibilitySnapshot.isAnyEnabled,
+           let burned = overlayRenderer.renderPhotoJPEG(
+               fileData: rawFileData,
+               location: capturedLocation,
+               deviceInfo: deviceSnapshot,
+               timestamp: capturedAt,
+               visibility: visibilitySnapshot
+           ) {
+            finalData = burned.data
+            finalWidth = burned.width
+            finalHeight = burned.height
+        }
+
+        if finalWidth == nil || finalHeight == nil {
+            guard let source = CGImageSourceCreateWithData(finalData as CFData, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+                  let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+                  width > 0, height > 0 else {
+                finishPhotoCapture(.failure(.malformedFileData), callback: callback)
+                return
+            }
+            finalWidth = width
+            finalHeight = height
+        }
+
+        guard let width = finalWidth, let height = finalHeight, width > 0, height > 0 else {
             finishPhotoCapture(.failure(.malformedFileData), callback: callback)
             return
         }
 
         finishPhotoCapture(
-            .success(.init(fileData: fileData, pixelWidth: width, pixelHeight: height, mediaType: "image/jpeg", capturedAt: capturedAt)),
+            .success(.init(
+                fileData: finalData,
+                pixelWidth: width,
+                pixelHeight: height,
+                mediaType: "image/jpeg",
+                capturedAt: capturedAt
+            )),
             callback: callback
         )
     }
@@ -848,7 +1279,6 @@ extension CaptureService: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
         if output is AVCaptureVideoDataOutput {
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
-            // 캡처는 항상 포트레이트 — 인입 프레임은 포트레이트 크기(1080x1920 등).
             if !isRecording {
                 latestVideoDimensions = CMVideoDimensions(
                     width: Int32(CVPixelBufferGetWidth(pixelBuffer)),
@@ -856,28 +1286,50 @@ extension CaptureService: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
                 )
             }
 
-            // 녹화·선녹화 모두 꺼져 있으면 오버레이 렌더 생략 (프리뷰는 별도 레이어)
+            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+            let ptsSeconds = CMTimeGetSeconds(pts)
+            if ptsSeconds.isFinite {
+                let recOffset: Double? = isRecording
+                    ? max(0, lastFlushedPreRollDuration + elapsedTime)
+                    : nil
+                onVideoFrameForVision?(pixelBuffer, ptsSeconds, recOffset, isRecording)
+            }
+
             let preRecordEnabled = preRecordBuffer.isEnabled
             guard isRecording || preRecordEnabled else { return }
 
-            // 녹화 중엔 녹화 시작 시점의 orientation 고정. 선녹화 버퍼는 포트레이트(.up)로만 저장.
-            let orientation: CGImagePropertyOrientation = isRecording ? recordingOrientation : .up
+            let orientation: CGImagePropertyOrientation = isRecording
+                ? recordingOrientation
+                : currentPreviewOrientation
 
             let currentLocation = locationManager?.currentLocation
             guard let renderedBuffer = overlayRenderer.render(
                 pixelBuffer: pixelBuffer,
                 location: currentLocation,
                 deviceInfo: cachedDeviceInfo,
-                orientation: orientation
+                orientation: orientation,
+                visibility: overlayVisibility
             ) else { return }
 
+            let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
             if isRecording {
-                appendLocationTrackIfNeeded(location: currentLocation)
-                let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-                videoWriter.appendVideoBuffer(renderedBuffer, at: presentationTime)
+                if isRecordingPassthrough {
+                    if let encoded = preRecordBuffer.encodeLiveFrame(
+                        time: presentationTime,
+                        renderedBuffer: renderedBuffer,
+                        orientation: orientation
+                    ) {
+                        videoWriter.appendEncodedVideoBuffer(encoded)
+                    }
+                } else {
+                    videoWriter.appendVideoBuffer(renderedBuffer, at: presentationTime)
+                }
             } else {
-                let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-                preRecordBuffer.appendVideo(time: time, renderedBuffer: renderedBuffer)
+                preRecordBuffer.appendVideo(
+                    time: presentationTime,
+                    renderedBuffer: renderedBuffer,
+                    orientation: orientation
+                )
             }
         } else if output is AVCaptureAudioDataOutput {
             if isRecording {
@@ -886,23 +1338,5 @@ extension CaptureService: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
                 preRecordBuffer.appendAudio(sampleBuffer: sampleBuffer)
             }
         }
-    }
-
-    private func appendLocationTrackIfNeeded(location: CLLocation?) {
-        guard let loc = location else { return }
-        let now = Date()
-        if let last = lastLocationTrackTime, now.timeIntervalSince(last) < 1.0 {
-            return
-        }
-        lastLocationTrackTime = now
-
-        let point = RecordingMetadata.LocationPoint(
-            ts: Self.isoFormatter.string(from: now),
-            lat: loc.coordinate.latitude,
-            lng: loc.coordinate.longitude,
-            speed: max(0, loc.speed * 3.6),
-            heading: max(0, loc.course)
-        )
-        locationTrack.append(point)
     }
 }
