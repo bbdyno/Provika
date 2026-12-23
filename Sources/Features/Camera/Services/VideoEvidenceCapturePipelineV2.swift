@@ -1,10 +1,20 @@
 import Foundation
+import UIKit
 
 struct VideoEvidenceCaptureMetadataV2: Equatable, Sendable {
     let appVersion: String
     let appBuild: String
     let deviceModel: String
     let systemVersion: String
+
+    static func current(bundle: Bundle = .main, deviceModel: String? = nil, systemVersion: String? = nil) -> Self {
+        Self(
+            appVersion: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0",
+            appBuild: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1",
+            deviceModel: deviceModel ?? "iPhone",
+            systemVersion: systemVersion ?? "iOS 18.0"
+        )
+    }
 }
 
 struct VideoEvidenceCaptureInputV2: Equatable, Sendable {
@@ -12,6 +22,8 @@ struct VideoEvidenceCaptureInputV2: Equatable, Sendable {
     let capturedAtUTC: String
     let finalizedAtUTC: String
     let audioObservation: VideoAudioPermissionObservation
+    var location: PhotoEvidenceClaimV2.Location? = nil
+    var context: PhotoEvidenceClaimV2.Context? = nil
 }
 
 enum VideoEvidenceCapturePipelineErrorV2: Error, Equatable {
@@ -82,6 +94,27 @@ final class VideoEvidenceCapturePipelineV2 {
         self.fileManager = fileManager
     }
 
+    convenience init(
+        rootDirectory: URL,
+        metadata: VideoEvidenceCaptureMetadataV2,
+        packageIDProvider: @escaping () -> UUID = UUID.init,
+        validator: VideoEvidenceMediaValidator = .init(),
+        finalizer: VideoEvidencePackageFinalizerV2 = .init(),
+        verifier: VideoEvidencePackageVerifierV2 = .init(),
+        fileManager: FileManager = .default
+    ) {
+        self.init(
+            rootDirectory: rootDirectory,
+            metadata: metadata,
+            packageIDProvider: packageIDProvider,
+            awaitFinalization: { $0 },
+            validate: { validator.validate(url: $0, audioObservation: $1) },
+            finalize: { try finalizer.finalize(stagedVideoURL: $0, claim: $1, packageDirectory: $2) },
+            verifier: { verifier.verify(packageDirectory: $0) == .valid },
+            fileManager: fileManager
+        )
+    }
+
     @discardableResult
     func publish(_ input: VideoEvidenceCaptureInputV2) -> VideoEvidenceCapturePipelineResultV2 {
         lock.lock()
@@ -130,7 +163,9 @@ final class VideoEvidenceCapturePipelineV2 {
             audioTrack: observation.audioTrack,
             audioIncluded: input.audioObservation.audioIncluded,
             microphoneAuthorization: input.audioObservation.microphoneAuthorization,
-            silentRecordingDecision: input.audioObservation.silentRecordingDecision
+            silentRecordingDecision: input.audioObservation.silentRecordingDecision,
+            location: input.location,
+            context: input.context
         )
         do {
             _ = try finalize(finalizedURL, claim, destination)

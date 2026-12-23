@@ -11,6 +11,16 @@ import ImageIO
 import Metal
 import UIKit
 
+struct OverlayVisibility: Equatable, Sendable {
+    var showTimestamp: Bool = true
+    var showLocation: Bool = true
+    var showDeviceInfo: Bool = true
+
+    var isAnyEnabled: Bool {
+        showTimestamp || showLocation || showDeviceInfo
+    }
+}
+
 final class OverlayRenderer {
     private let ciContext: CIContext
 
@@ -19,7 +29,7 @@ final class OverlayRenderer {
         let appVersion: String
     }
 
-    // 매 프레임 텍스트 재렌더링을 피하기 위한 캐시 (CLAUDE.md §5.2.2)
+    // 매 프레임 텍스트 재렌더링을 피하기 위한 캐시
     private var timestampCache: TextCache?
     private var locationCache: TextCache?
     private var footerCache: TextCache?
@@ -52,7 +62,8 @@ final class OverlayRenderer {
         location: CLLocation?,
         deviceInfo: DeviceInfo,
         timestamp: Date = Date(),
-        orientation: CGImagePropertyOrientation = .up
+        orientation: CGImagePropertyOrientation = .up,
+        visibility: OverlayVisibility = OverlayVisibility()
     ) -> CVPixelBuffer? {
         let inputWidth = CGFloat(CVPixelBufferGetWidth(pixelBuffer))
         let inputHeight = CGFloat(CVPixelBufferGetHeight(pixelBuffer))
@@ -63,75 +74,23 @@ final class OverlayRenderer {
         let width = swapWH ? inputHeight : inputWidth
         let height = swapWH ? inputWidth : inputHeight
 
-        let layout = cachedLayout(width: width, height: height)
-        let maxWidth = layout.isPortrait
-            ? width - (layout.margin * 2)
-            : width * 0.5
-
-        let timestampText = Self.timestampFormatter.string(from: timestamp)
-        let locationText = locationString(location)
-        let footerText = "Provika v\(deviceInfo.appVersion) · \(deviceInfo.model)"
-
-        let timestampEntry = textEntry(
-            cache: &timestampCache,
-            text: timestampText,
-            preferredSize: layout.fontSize,
-            maximumWidth: maxWidth
-        )
-        let locationEntry = textEntry(
-            cache: &locationCache,
-            text: locationText,
-            preferredSize: layout.fontSize,
-            maximumWidth: maxWidth
-        )
-        let footerMaxWidth = layout.isPortrait ? maxWidth : width * 0.36
-        let footerEntry = textEntry(
-            cache: &footerCache,
-            text: footerText,
-            preferredSize: layout.footerFontSize,
-            maximumWidth: footerMaxWidth
-        )
-
         // 회전 적용 — .up일 땐 no-op이므로 건너뛴다. 그 외엔 .oriented로 extent·좌표계 재정렬.
         let rawImage = CIImage(cvPixelBuffer: pixelBuffer)
         let baseImage = orientation == .up ? rawImage : rawImage.oriented(orientation)
-        var composited = baseImage
-
-        if layout.isPortrait {
-            let bottomY = layout.margin
-            let middleY = bottomY + footerEntry.size.height + layout.lineSpacing
-            let topY = middleY + locationEntry.size.height + layout.lineSpacing
-
-            composited = footerEntry.image
-                .transformed(by: CGAffineTransform(translationX: layout.margin, y: bottomY))
-                .composited(over: composited)
-            composited = locationEntry.image
-                .transformed(by: CGAffineTransform(translationX: layout.margin, y: middleY))
-                .composited(over: composited)
-            composited = timestampEntry.image
-                .transformed(by: CGAffineTransform(translationX: layout.margin, y: topY))
-                .composited(over: composited)
-        } else {
-            let locationTopY = layout.margin
-            let timestampTopY = locationTopY + locationEntry.size.height + layout.lineSpacing
-            let footerX = width - footerEntry.size.width - layout.margin
-
-            composited = timestampEntry.image
-                .transformed(by: CGAffineTransform(translationX: layout.margin, y: timestampTopY))
-                .composited(over: composited)
-            composited = locationEntry.image
-                .transformed(by: CGAffineTransform(translationX: layout.margin, y: locationTopY))
-                .composited(over: composited)
-            composited = footerEntry.image
-                .transformed(by: CGAffineTransform(translationX: footerX, y: layout.margin))
-                .composited(over: composited)
-        }
+        let composited = compositeOverlay(
+            over: baseImage,
+            width: width,
+            height: height,
+            location: location,
+            deviceInfo: deviceInfo,
+            timestamp: timestamp,
+            visibility: visibility
+        )
 
         guard let output = makePixelBuffer(width: Int(width), height: Int(height), format: format) else {
             return nil
         }
-        // 명시적 bounds·colorspace 지정 — 기본 render(to:)가 일부 조건에서 composited의
-        // text 레이어를 누락시키는 케이스가 있어 안전하게 전체 extent로 렌더.
+        // 명시적 bounds·colorspace 지정
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         ciContext.render(
             composited,
@@ -142,6 +101,47 @@ final class OverlayRenderer {
         return output
     }
 
+    /// 오버레이 토글이 하나라도 켜져 있을 때 정지 사진 JPEG에도 동일한 관측 오버레이를 합성한다.
+    func renderPhotoJPEG(
+        fileData: Data,
+        location: CLLocation?,
+        deviceInfo: DeviceInfo,
+        timestamp: Date = Date(),
+        visibility: OverlayVisibility
+    ) -> (data: Data, width: Int, height: Int)? {
+        guard visibility.isAnyEnabled else { return nil }
+        guard let rawImage = CIImage(data: fileData, options: [.applyOrientationProperty: true]) else {
+            return nil
+        }
+        let extent = rawImage.extent.integral
+        guard extent.width > 0, extent.height > 0 else { return nil }
+
+        let normalized = rawImage.transformed(
+            by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y)
+        )
+        let composited = compositeOverlay(
+            over: normalized,
+            width: extent.width,
+            height: extent.height,
+            location: location,
+            deviceInfo: deviceInfo,
+            timestamp: timestamp,
+            visibility: visibility
+        )
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let options: [CIImageRepresentationOption: Any] = [
+            kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92
+        ]
+        guard let jpegData = ciContext.jpegRepresentation(
+            of: composited,
+            colorSpace: colorSpace,
+            options: options
+        ) else {
+            return nil
+        }
+        return (jpegData, Int(extent.width), Int(extent.height))
+    }
+
     // 방향 전환·해상도 변경 시 캐시 무효화 (외부에서 호출 가능)
     func invalidateCaches() {
         timestampCache = nil
@@ -150,6 +150,75 @@ final class OverlayRenderer {
         layoutCache = nil
         pixelBufferPool = nil
         pixelBufferPoolKey = nil
+    }
+
+    // MARK: - Overlay Composition
+
+    private func compositeOverlay(
+        over baseImage: CIImage,
+        width: CGFloat,
+        height: CGFloat,
+        location: CLLocation?,
+        deviceInfo: DeviceInfo,
+        timestamp: Date,
+        visibility: OverlayVisibility
+    ) -> CIImage {
+        guard visibility.isAnyEnabled else { return baseImage }
+
+        let layout = cachedLayout(width: width, height: height)
+        let maxWidth = layout.isPortrait
+            ? width - (layout.margin * 2)
+            : width * 0.5
+        let footerMaxWidth = layout.isPortrait ? maxWidth : width * 0.36
+
+        let timestampEntry: TextCache? = visibility.showTimestamp ? textEntry(
+            cache: &timestampCache,
+            text: Self.timestampFormatter.string(from: timestamp),
+            preferredSize: layout.fontSize,
+            maximumWidth: maxWidth
+        ) : nil
+
+        let locationEntry: TextCache? = visibility.showLocation ? textEntry(
+            cache: &locationCache,
+            text: locationString(location),
+            preferredSize: layout.fontSize,
+            maximumWidth: maxWidth
+        ) : nil
+
+        let footerEntry: TextCache? = visibility.showDeviceInfo ? textEntry(
+            cache: &footerCache,
+            text: "Provika v\(deviceInfo.appVersion) · \(deviceInfo.model)",
+            preferredSize: layout.footerFontSize,
+            maximumWidth: footerMaxWidth
+        ) : nil
+
+        var composited = baseImage
+
+        if layout.isPortrait {
+            var currentY = layout.margin
+            for entry in [footerEntry, locationEntry, timestampEntry].compactMap({ $0 }) {
+                composited = entry.image
+                    .transformed(by: CGAffineTransform(translationX: layout.margin, y: currentY))
+                    .composited(over: composited)
+                currentY += entry.size.height + layout.lineSpacing
+            }
+        } else {
+            var leftY = layout.margin
+            for entry in [locationEntry, timestampEntry].compactMap({ $0 }) {
+                composited = entry.image
+                    .transformed(by: CGAffineTransform(translationX: layout.margin, y: leftY))
+                    .composited(over: composited)
+                leftY += entry.size.height + layout.lineSpacing
+            }
+            if let footerEntry {
+                let footerX = width - footerEntry.size.width - layout.margin
+                composited = footerEntry.image
+                    .transformed(by: CGAffineTransform(translationX: footerX, y: layout.margin))
+                    .composited(over: composited)
+            }
+        }
+
+        return composited
     }
 
     // MARK: - Cache helpers
@@ -303,7 +372,6 @@ private struct OverlayLayout {
     init(width: CGFloat, height: CGFloat) {
         let shortSide = min(width, height)
         self.isPortrait = height >= width
-        // CLAUDE.md §5.2.1: 영상 높이의 3% (1080p 기준 ~32pt)
         self.margin = max(16, shortSide * 0.022)
         self.fontSize = shortSide * (isPortrait ? 0.028 : 0.030)
         self.footerFontSize = fontSize * 0.82

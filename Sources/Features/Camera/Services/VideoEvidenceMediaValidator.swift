@@ -29,13 +29,14 @@ struct VideoEvidenceMediaValidator {
         if audioObservation.audioIncluded, audio == nil { return .failure(.missingRequiredAudioTrack) }
         if !audioObservation.audioIncluded, audio != nil { return .failure(.unexpectedAudioTrack) }
 
+        let transformedSize = video.naturalSize.applying(video.preferredTransform)
         return .success(.init(
             videoTrack: .init(
                 kind: "video",
                 codec: codecName(video),
                 durationMilliseconds: milliseconds(video.timeRange.duration),
-                width: Int(abs(video.naturalSize.width.rounded())),
-                height: Int(abs(video.naturalSize.height.rounded())),
+                width: Int(abs(transformedSize.width.rounded())),
+                height: Int(abs(transformedSize.height.rounded())),
                 channelCount: nil
             ),
             audioTrack: audio.map {

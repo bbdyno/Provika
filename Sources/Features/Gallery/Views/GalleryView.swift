@@ -7,15 +7,24 @@
 
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct GalleryView: View {
     @Environment(\.modelContext) private var modelContext
-    @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
+    @Query(sort: \EvidenceRecord.capturedAt, order: .reverse) private var records: [EvidenceRecord]
     @State private var viewModel = GalleryViewModel()
     @State private var selectedDate = Date()
+    @State private var filterAllDates = true
+    @State private var kindFilter: GalleryViewModel.KindFilter = .all
+    @State private var unreportedOnly = false
+    @State private var searchText = ""
+    @State private var assistSearchIndex: [String: String] = [:]
     @State private var isSelectionMode = false
     @State private var selectedIDs: Set<String> = []
     @State private var showDeleteConfirm = false
+    @State private var showExternalZipImporter = false
+    @State private var externalVerificationMessage: String?
+    @State private var externalVerificationPassed = false
     #if DEBUG
     @State private var showScreenshotDetail = ScreenshotFixtures.requestedScreen == .detail
     #endif
@@ -23,29 +32,66 @@ struct GalleryView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                DatePicker(
-                    ProvikaStrings.Localizable.Gallery.DatePicker.label,
-                    selection: $selectedDate,
-                    displayedComponents: .date
-                )
-                .datePickerStyle(.graphical)
-                .padding(.horizontal)
-                .tint(.red)
-                .accessibilityLabel(ProvikaStrings.Localizable.Gallery.DatePicker.label)
-                .accessibilityIdentifier("galleryDatePicker")
+                filterBar
+                    .padding(.vertical, 8)
+
+                if !filterAllDates {
+                    DatePicker(
+                        ProvikaStrings.Localizable.Gallery.DatePicker.label,
+                        selection: $selectedDate,
+                        displayedComponents: .date
+                    )
+                    .datePickerStyle(.graphical)
+                    .padding(.horizontal)
+                    .tint(.red)
+                    .accessibilityLabel(ProvikaStrings.Localizable.Gallery.DatePicker.label)
+                    .accessibilityIdentifier("galleryDatePicker")
+                }
 
                 Divider()
 
-                let filteredRecordings = viewModel.recordings(for: selectedDate, from: displayedRecordings)
+                let filteredRecords = viewModel.filterEvidenceRecords(
+                    displayedRecords,
+                    allDates: filterAllDates,
+                    selectedDate: selectedDate,
+                    kindFilter: kindFilter,
+                    unreportedOnly: unreportedOnly,
+                    searchQuery: searchText,
+                    assistSearchTokens: assistSearchIndex
+                )
 
-                if filteredRecordings.isEmpty {
+                if filteredRecords.isEmpty {
                     emptyView
                 } else {
-                    recordingGrid(filteredRecordings)
+                    evidenceGrid(filteredRecords)
                 }
             }
             .navigationTitle(ProvikaStrings.Localizable.Gallery.title)
+            .searchable(
+                text: $searchText,
+                prompt: Text(ProvikaStrings.Localizable.Gallery.Search.placeholder)
+            )
+            .onAppear {
+                refreshAssistSearchIndex()
+            }
+            .onChange(of: records.count) { _, _ in
+                refreshAssistSearchIndex()
+            }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if !isSelectionMode {
+                        Button {
+                            showExternalZipImporter = true
+                        } label: {
+                            Label(
+                                ProvikaStrings.Localizable.Gallery.VerifyExternal.action,
+                                systemImage: "checkmark.shield"
+                            )
+                        }
+                        .accessibilityLabel(ProvikaStrings.Localizable.Gallery.VerifyExternal.action)
+                        .accessibilityIdentifier("verifyExternalZipButton")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     if isSelectionMode {
                         Button(ProvikaStrings.Localizable.Common.cancel) {
@@ -63,10 +109,10 @@ struct GalleryView: View {
                     Button(role: .destructive) {
                         showDeleteConfirm = true
                     } label: {
-                        Label(
-                            "\(ProvikaStrings.Localizable.Common.delete) (\(selectedIDs.count))",
-                            systemImage: "trash"
-                        )
+                        HStack(spacing: 6) {
+                            Image(systemName: "trash")
+                            Text(verbatim: "\(ProvikaStrings.Localizable.Common.delete) (\(selectedIDs.count))")
+                        }
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -74,6 +120,13 @@ struct GalleryView: View {
                     .padding()
                     .background(.bar)
                 }
+            }
+            .fileImporter(
+                isPresented: $showExternalZipImporter,
+                allowedContentTypes: [.zip],
+                allowsMultipleSelection: false
+            ) { result in
+                handleImportedZipResult(result)
             }
             .alert(
                 ProvikaStrings.Localizable.Common.delete,
@@ -86,24 +139,103 @@ struct GalleryView: View {
             } message: {
                 Text(ProvikaStrings.Localizable.Gallery.Detail.Delete.confirm)
             }
-            .onAppear {
-                viewModel.loadRecordingDates(recordings: displayedRecordings)
+            .alert(
+                externalVerificationPassed
+                    ? ProvikaStrings.Localizable.Gallery.Detail.Signature.valid
+                    : ProvikaStrings.Localizable.Gallery.Detail.Signature.invalid,
+                isPresented: Binding(
+                    get: { externalVerificationMessage != nil },
+                    set: { if !$0 { externalVerificationMessage = nil } }
+                )
+            ) {
+                Button(ProvikaStrings.Localizable.Common.ok, role: .cancel) {
+                    externalVerificationMessage = nil
+                }
+            } message: {
+                if let externalVerificationMessage {
+                    Text(externalVerificationMessage)
+                }
             }
             #if DEBUG
             .navigationDestination(isPresented: $showScreenshotDetail) {
-                VideoDetailView(recording: ScreenshotFixtures.primaryRecording)
+                EvidenceDetailView(record: ScreenshotFixtures.primaryEvidenceRecord)
             }
             #endif
         }
     }
 
-    private var displayedRecordings: [Recording] {
+    private var displayedRecords: [EvidenceRecord] {
         #if DEBUG
         if ScreenshotFixtures.isEnabled {
-            return ScreenshotFixtures.recordings
+            return ScreenshotFixtures.evidenceRecords
         }
         #endif
-        return recordings
+        return records
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                filterChip(
+                    title: ProvikaStrings.Localizable.Gallery.Filter.allDates,
+                    systemImage: filterAllDates ? "calendar.badge.checkmark" : "calendar",
+                    isSelected: filterAllDates
+                ) {
+                    filterAllDates.toggle()
+                }
+
+                filterChip(
+                    title: ProvikaStrings.Localizable.Gallery.Filter.photos,
+                    systemImage: "photo",
+                    isSelected: kindFilter == .photos
+                ) {
+                    kindFilter = (kindFilter == .photos) ? .all : .photos
+                }
+
+                filterChip(
+                    title: ProvikaStrings.Localizable.Gallery.Filter.videos,
+                    systemImage: "video",
+                    isSelected: kindFilter == .videos
+                ) {
+                    kindFilter = (kindFilter == .videos) ? .all : .videos
+                }
+
+                filterChip(
+                    title: ProvikaStrings.Localizable.Gallery.Filter.unreported,
+                    systemImage: "flag",
+                    isSelected: unreportedOnly
+                ) {
+                    unreportedOnly.toggle()
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private func filterChip(
+        title: String,
+        systemImage: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .foregroundStyle(isSelected ? .white : .primary)
+                .background(
+                    isSelected ? Color.red : Color(.secondarySystemBackground),
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(
+            isSelected
+                ? ProvikaStrings.Localizable.Gallery.Selection.selected
+                : ProvikaStrings.Localizable.Gallery.Selection.notSelected
+        )
     }
 
     private var emptyView: some View {
@@ -124,30 +256,30 @@ struct GalleryView: View {
         }
     }
 
-    private func recordingGrid(_ items: [Recording]) -> some View {
+    private func evidenceGrid(_ items: [EvidenceRecord]) -> some View {
         ScrollView {
             LazyVGrid(columns: [
                 GridItem(.flexible(), spacing: 8),
                 GridItem(.flexible(), spacing: 8)
             ], spacing: 8) {
-                ForEach(items, id: \.id) { recording in
+                ForEach(items, id: \.id) { record in
                     if isSelectionMode {
-                        selectableThumbnail(recording)
+                        selectableThumbnail(record)
                     } else {
-                        NavigationLink(destination: VideoDetailView(recording: recording)) {
-                            VideoThumbnailView(recording: recording, viewModel: viewModel)
+                        NavigationLink(destination: EvidenceDetailView(record: record)) {
+                            EvidenceThumbnailView(record: record)
                         }
+                        .buttonStyle(.plain)
                     }
                 }
             }
             .padding(8)
         }
-        .gesture(isSelectionMode ? dragSelectGesture(items) : nil)
     }
 
-    private func selectableThumbnail(_ recording: Recording) -> some View {
-        let isSelected = selectedIDs.contains(recording.id)
-        return VideoThumbnailView(recording: recording, viewModel: viewModel)
+    private func selectableThumbnail(_ record: EvidenceRecord) -> some View {
+        let isSelected = selectedIDs.contains(record.id)
+        return EvidenceThumbnailView(record: record)
             .overlay(alignment: .topLeading) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
@@ -170,28 +302,9 @@ struct GalleryView: View {
                     ? ProvikaStrings.Localizable.Gallery.Selection.selected
                     : ProvikaStrings.Localizable.Gallery.Selection.notSelected
             )
-            .accessibilityIdentifier("gallerySelection.\(recording.id)")
+            .accessibilityIdentifier("gallerySelection.\(record.id)")
             .onTapGesture {
-                toggleSelection(recording.id)
-            }
-    }
-
-    private func dragSelectGesture(_ items: [Recording]) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                // 드래그 중 터치 위치의 아이템 선택
-                let itemWidth = (UIScreen.main.bounds.width - 24) / 2
-                let itemHeight = itemWidth * 9 / 16
-                let col = Int(value.location.x / (itemWidth + 8))
-                let row = Int(value.location.y / (itemHeight + 8))
-                let index = row * 2 + min(col, 1)
-
-                if index >= 0 && index < items.count {
-                    let id = items[index].id
-                    if !selectedIDs.contains(id) {
-                        selectedIDs.insert(id)
-                    }
-                }
+                toggleSelection(record.id)
             }
     }
 
@@ -204,15 +317,57 @@ struct GalleryView: View {
     }
 
     private func deleteSelected() {
-        let toDelete = recordings.filter { selectedIDs.contains($0.id) }
-        for recording in toDelete {
-            viewModel.deleteRecording(recording, context: modelContext)
+        let toDelete = records.filter { selectedIDs.contains($0.id) }
+        for record in toDelete {
+            AutoDeleteService.deleteEvidenceRecord(record, in: modelContext)
         }
+        try? modelContext.save()
         exitSelectionMode()
     }
 
     private func exitSelectionMode() {
         isSelectionMode = false
         selectedIDs.removeAll()
+    }
+
+    private func refreshAssistSearchIndex() {
+        Task {
+            let tokens = await Task.detached(priority: .utility) {
+                EvidenceAssistStore.searchIndexTokens()
+            }.value
+            assistSearchIndex = tokens
+        }
+    }
+
+    private func handleImportedZipResult(_ result: Result<[URL], any Error>) {
+        switch result {
+        case let .success(urls):
+            guard let url = urls.first else { return }
+            Task {
+                let outcome = await Task.detached(priority: .userInitiated) { () -> ExternalEvidenceZIPVerifier.Outcome in
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if accessed {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                    }
+                    return ExternalEvidenceZIPVerifier().verifyArchive(at: url)
+                }.value
+
+                switch outcome {
+                case .valid:
+                    externalVerificationPassed = true
+                    externalVerificationMessage = ProvikaStrings.Localizable.Gallery.VerifyExternal.valid
+                case let .invalid(reason):
+                    externalVerificationPassed = false
+                    externalVerificationMessage = ProvikaStrings.Localizable.Gallery.VerifyExternal.invalid(reason.rawValue)
+                }
+            }
+        case .failure:
+            externalVerificationPassed = false
+            externalVerificationMessage = ProvikaStrings.Localizable.Gallery.VerifyExternal.invalid(
+                ExternalEvidenceZIPVerifier.FailureReason.unreadableArchive.rawValue
+            )
+        }
     }
 }

@@ -25,8 +25,8 @@ final class Recording {
     var reportedAt: Date?
     var thumbnailData: Data?
 
-    var fileURL: URL { URL(fileURLWithPath: fileURLString) }
-    var sidecarURL: URL { URL(fileURLWithPath: sidecarURLString) }
+    var fileURL: URL { FileStorage.resolveMediaURL(storedPath: fileURLString) }
+    var sidecarURL: URL { FileStorage.resolveMediaURL(storedPath: sidecarURLString) }
 
     init(
         id: String,

@@ -2,6 +2,8 @@ import Foundation
 import SwiftData
 
 enum EvidenceKind: String, CaseIterable, Sendable {
+    case photoEvidence = "photo_evidence"
+    case videoEvidence = "video_evidence"
     case videoRecording = "video_recording"
     case unknown = "unknown"
 }

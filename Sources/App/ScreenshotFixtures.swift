@@ -55,6 +55,33 @@ enum ScreenshotFixtures {
     static var primaryRecording: Recording { recordings[0] }
     static var cameraPreviewData: Data? { roadThumbnail(scene: .city) }
 
+    static let evidenceRecords: [EvidenceRecord] = {
+        recordings.map { rec in
+            EvidenceRecord(
+                id: rec.id,
+                schemaVersion: 2,
+                createdAt: rec.createdAt,
+                updatedAt: rec.createdAt,
+                capturedAt: rec.createdAt,
+                evidenceKindRawValue: EvidenceKind.videoEvidence.rawValue,
+                verificationStateRawValue: EvidenceVerificationState.verified.rawValue,
+                packagePath: "/tmp/\(rec.id)",
+                contentHash: rec.fileHash,
+                duration: rec.duration,
+                startLatitude: rec.startLatitude,
+                startLongitude: rec.startLongitude,
+                endLatitude: rec.endLatitude,
+                endLongitude: rec.endLongitude,
+                userNote: rec.userNote,
+                isReported: rec.isReported,
+                reportedAt: rec.reportedAt,
+                thumbnailData: rec.thumbnailData
+            )
+        }
+    }()
+
+    static var primaryEvidenceRecord: EvidenceRecord { evidenceRecords[0] }
+
     private enum RoadScene: Equatable {
         case city
         case intersection

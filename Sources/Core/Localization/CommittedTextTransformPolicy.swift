@@ -17,6 +17,16 @@ enum ProvikaStrings {
             static var share: String { value("common.share") }
         }
 
+        enum Error {
+            enum Camera { static var bind: String { value("error.camera.bind") } }
+            enum Export {
+                static func failed(_ reason: String) -> String {
+                    String(format: value("error.export.failed"), reason)
+                }
+            }
+            enum Recording { static var failed: String { value("error.recording.failed") } }
+        }
+
         enum Tab {
             static var camera: String { value("tab.camera") }
             static var gallery: String { value("tab.gallery") }
@@ -24,6 +34,16 @@ enum ProvikaStrings {
         }
 
         enum Camera {
+            enum Bookmark {
+                static var added: String { value("camera.bookmark.added") }
+                static var label: String { value("camera.bookmark.label") }
+            }
+            enum Dim {
+                static var active: String { value("camera.dim.active") }
+            }
+            enum Enhance {
+                static var preset: String { value("camera.enhance.preset") }
+            }
             enum Permission { enum Denied {
                 static var message: String { value("camera.permission.denied.message") }
                 static var title: String { value("camera.permission.denied.title") }
@@ -38,11 +58,44 @@ enum ProvikaStrings {
                     static var label: String { value("camera.photoEvidence.accessibility.label") }
                 }
             }
+            enum Plate {
+                static func detected(_ plate: String) -> String {
+                    String(format: value("camera.plate.detected"), plate)
+                }
+            }
+            enum Prerecord {
+                static func indicator(_ seconds: Int) -> String {
+                    String(format: value("camera.preRecord.indicator"), seconds)
+                }
+            }
             enum Record {
                 static var start: String { value("camera.record.start") }
                 static var stop: String { value("camera.record.stop") }
             }
             enum Recording { static var indicator: String { value("camera.recording.indicator") } }
+            enum Sentinel {
+                static var active: String { value("camera.sentinel.active") }
+                static var label: String { value("camera.sentinel.label") }
+                static func triggered(_ reason: String) -> String {
+                    String(format: value("camera.sentinel.triggered"), reason)
+                }
+                enum Reason {
+                    static var impact: String { value("camera.sentinel.reason.impact") }
+                    static var motion: String { value("camera.sentinel.reason.motion") }
+                    static var traffic: String { value("camera.sentinel.reason.traffic") }
+                }
+            }
+            enum Storage {
+                static var low: String { value("camera.storage.low") }
+            }
+            enum Thermal {
+                static var throttled: String { value("camera.thermal.throttled") }
+            }
+            enum Zoom {
+                static func label(_ zoom: Double) -> String {
+                    String(format: value("camera.zoom.label"), zoom)
+                }
+            }
             enum Flash { enum Accessibility {
                 static var hint: String { value("camera.flash.accessibility.hint") }
                 static var label: String { value("camera.flash.accessibility.label") }
@@ -58,17 +111,43 @@ enum ProvikaStrings {
                 static var message: String { value("gallery.empty.message") }
                 static var title: String { value("gallery.empty.title") }
             }
+            enum Export {
+                static var assist: String { value("gallery.export.assist") }
+                static var package: String { value("gallery.export.package") }
+                static var portal: String { value("gallery.export.portal") }
+                static var portalCopied: String { value("gallery.export.portalCopied") }
+                static var privacyBlur: String { value("gallery.export.privacyBlur") }
+            }
+            enum Filter {
+                static var allDates: String { value("gallery.filter.allDates") }
+                static var photos: String { value("gallery.filter.photos") }
+                static var unreported: String { value("gallery.filter.unreported") }
+                static var videos: String { value("gallery.filter.videos") }
+            }
             enum Recording { enum Accessibility {
                 static var hint: String { value("gallery.recording.accessibility.hint") }
                 static var label: String { value("gallery.recording.accessibility.label") }
             } }
+            enum Search {
+                static var placeholder: String { value("gallery.search.placeholder") }
+            }
             enum Selection {
                 static var notSelected: String { value("gallery.selection.notSelected") }
                 static var selected: String { value("gallery.selection.selected") }
             }
+            enum VerifyExternal {
+                static var action: String { value("gallery.verifyExternal.action") }
+                static func invalid(_ reason: String) -> String {
+                    String(format: value("gallery.verifyExternal.invalid"), reason)
+                }
+                static var valid: String { value("gallery.verifyExternal.valid") }
+            }
             enum Detail {
+                static var assistNote: String { value("gallery.detail.assistNote") }
+                static var bookmarks: String { value("gallery.detail.bookmarks") }
                 static var hash: String { value("gallery.detail.hash") }
                 static var markReported: String { value("gallery.detail.markReported") }
+                static var plateCandidates: String { value("gallery.detail.plateCandidates") }
                 static var reported: String { value("gallery.detail.reported") }
                 enum Delete { static var confirm: String { value("gallery.detail.delete.confirm") } }
                 enum Signature {
@@ -80,9 +159,16 @@ enum ProvikaStrings {
 
         enum Settings {
             static var autoDelete: String { value("settings.autoDelete") }
+            static var autoPlateDetection: String { value("settings.autoPlateDetection") }
+            static var autoViolationRecording: String { value("settings.autoViolationRecording") }
             static var codec: String { value("settings.codec") }
+            static var detailBoost: String { value("settings.detailBoost") }
+            static var impactSensitivity: String { value("settings.impactSensitivity") }
+            static var keepScreenOn: String { value("settings.keepScreenOn") }
+            static var oledDimming: String { value("settings.oledDimming") }
             static var preRecord: String { value("settings.preRecord") }
             static var quality: String { value("settings.quality") }
+            static var storageUsed: String { value("settings.storageUsed") }
             static var title: String { value("settings.title") }
             static var version: String { value("settings.version") }
             enum Overlay {
@@ -141,7 +227,13 @@ enum ProvikaStrings {
                 static var quickCapture: String { value("settings.section.quickCapture") }
                 static var recording: String { value("settings.section.recording") }
                 static var security: String { value("settings.section.security") }
+                static var sentinel: String { value("settings.section.sentinel") }
                 static var storage: String { value("settings.section.storage") }
+            }
+            enum Sensitivity {
+                static var high: String { value("settings.sensitivity.high") }
+                static var low: String { value("settings.sensitivity.low") }
+                static var medium: String { value("settings.sensitivity.medium") }
             }
             enum SigningKey {
                 static var regenerate: String { value("settings.signingKey.regenerate") }
@@ -163,6 +255,7 @@ enum ProvikaStrings {
 
         enum Support {
             static var footer: String { value("support.footer") }
+            static var retry: String { value("support.retry") }
             static var title: String { value("support.title") }
             enum Error { static var generic: String { value("support.error.generic") } }
             enum Thanks {

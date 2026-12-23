@@ -55,11 +55,16 @@ final class PhotoEvidenceVerticalSliceCoordinator {
 
     /// 파이프라인이 이미 검증까지 끝낸 패키지를 기록으로 남긴다. 잠금 촬영 가져오기도 같은 경로를 쓴다.
     static func persistRecord(claim: PhotoEvidenceClaimV2, packageDirectory: URL, modelContext: ModelContext) throws {
+        let recordID = recordID(forPackageID: claim.packageID)
+        let photoURL = packageDirectory.appendingPathComponent(claim.media.fileName)
+        if FileManager.default.fileExists(atPath: photoURL.path) {
+            _ = EvidenceThumbnailStore.cachePhotoThumbnail(from: photoURL, forRecordID: recordID)
+        }
         let record = EvidenceRecord(
-            id: recordID(forPackageID: claim.packageID),
+            id: recordID,
             schemaVersion: 2,
             capturedAt: captureDate(from: claim),
-            evidenceKindRawValue: "photo_evidence",
+            evidenceKindRawValue: EvidenceKind.photoEvidence.rawValue,
             verificationStateRawValue: EvidenceVerificationState.verified.rawValue,
             packagePath: packageDirectory.path,
             contentHash: claim.media.sha256,

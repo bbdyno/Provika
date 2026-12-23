@@ -12,6 +12,12 @@ import UIKit
 
 @Observable
 final class GalleryViewModel {
+    enum KindFilter: Equatable {
+        case all
+        case photos
+        case videos
+    }
+
     var selectedDate = Date()
     var recordingDates: Set<String> = []
 
@@ -25,6 +31,58 @@ final class GalleryViewModel {
         let calendar = Calendar.current
         return allRecordings.filter { calendar.isDate($0.createdAt, inSameDayAs: date) }
             .sorted { $0.createdAt > $1.createdAt }
+    }
+
+    func filterEvidenceRecords(
+        _ allRecords: [EvidenceRecord],
+        allDates: Bool,
+        selectedDate: Date,
+        kindFilter: KindFilter,
+        unreportedOnly: Bool,
+        searchQuery: String,
+        assistSearchTokens: [String: String] = [:]
+    ) -> [EvidenceRecord] {
+        let calendar = Calendar.current
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedSearch = trimmedQuery.isEmpty
+            ? ""
+            : CommittedTextTransformPolicy.transform(trimmedQuery, markedText: false).searchToken
+        let compactPlateQuery = LicensePlateDetector.normalizePlateText(normalizedSearch).lowercased()
+
+        return allRecords.filter { record in
+            if !allDates, !calendar.isDate(record.capturedAt, inSameDayAs: selectedDate) {
+                return false
+            }
+            if unreportedOnly && record.isReported {
+                return false
+            }
+            switch kindFilter {
+            case .all:
+                break
+            case .photos:
+                if record.evidenceKind != .photoEvidence { return false }
+            case .videos:
+                if record.evidenceKind == .photoEvidence { return false }
+            }
+            if !normalizedSearch.isEmpty {
+                let idToken = CommittedTextTransformPolicy.transform(record.id, markedText: false).searchToken
+                let noteToken = CommittedTextTransformPolicy.transform(record.userNote ?? "", markedText: false).searchToken
+                let hashToken = CommittedTextTransformPolicy.transform(record.contentHash ?? "", markedText: false).searchToken
+                let assistKey = EvidenceAssistStore.packageKey(forRecordID: record.id)
+                let assistToken = assistSearchTokens[assistKey] ?? ""
+
+                let matchedBasic = idToken.contains(normalizedSearch)
+                    || noteToken.contains(normalizedSearch)
+                    || hashToken.contains(normalizedSearch)
+                    || assistToken.contains(normalizedSearch)
+                let matchedCompactPlate = !compactPlateQuery.isEmpty && assistToken.contains(compactPlateQuery)
+                if !matchedBasic && !matchedCompactPlate {
+                    return false
+                }
+            }
+            return true
+        }
+        .sorted { $0.capturedAt > $1.capturedAt }
     }
 
     func generateThumbnail(for recording: Recording) async -> Data? {
