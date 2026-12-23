@@ -136,6 +136,7 @@ public final class CaptureCommandCoordinator {
 
     public private(set) var state: State = .idle
     public private(set) var diagnostics: [Diagnostic] = []
+    public let diagnosticsLimit: Int
 
     private let capabilities: RuntimeCapabilities
     private let dependencies: Dependencies
@@ -145,11 +146,13 @@ public final class CaptureCommandCoordinator {
     public init(
         capabilities: RuntimeCapabilities = .init(),
         permissionGranted: Bool = true,
-        dependencies: Dependencies = .init()
+        dependencies: Dependencies = .init(),
+        diagnosticsLimit: Int = 128
     ) {
         self.capabilities = capabilities
         self.permissionGranted = permissionGranted
         self.dependencies = dependencies
+        self.diagnosticsLimit = max(1, diagnosticsLimit)
     }
 
     /// The sole command path. Sources affect only trigger availability and
@@ -168,13 +171,20 @@ public final class CaptureCommandCoordinator {
         if command.startsPhysicalCapture, source.requiresPhysicalCapability {
             guard capabilities.accepts(source) else {
                 outcome = .rejected(.unavailablePhysicalInput(source))
-                diagnostics.append(.init(command: command, source: source, outcome: outcome))
+                appendDiagnostic(.init(command: command, source: source, outcome: outcome))
                 return outcome
             }
         }
         outcome = apply(command)
-        diagnostics.append(.init(command: command, source: source, outcome: outcome))
+        appendDiagnostic(.init(command: command, source: source, outcome: outcome))
         return outcome
+    }
+
+    private func appendDiagnostic(_ entry: Diagnostic) {
+        diagnostics.append(entry)
+        if diagnostics.count > diagnosticsLimit {
+            diagnostics.removeFirst(diagnostics.count - diagnosticsLimit)
+        }
     }
 
     private func apply(_ command: CaptureCommand) -> Outcome {

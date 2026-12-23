@@ -90,7 +90,7 @@ final class LockedCaptureImportCoordinator {
     }
 
     /// 한 세션에서 여러 번 촬영했을 수 있으므로 대기 중인 인계분을 모두 처리한다.
-    /// 세션 콘텐츠는 전부 봉인된 뒤에만 무효화한다. 하나라도 남아 있으면 지우지 않는다.
+    /// 세션 콘텐츠는 전부 봉인된 뒤에만 무효화하며, 촬영 없이 닫힌 빈 세션도 정리한다.
     func importSessionContent(
         at sessionContentURL: URL,
         invalidateSessionContent: () async throws -> Void = {}
@@ -103,12 +103,21 @@ final class LockedCaptureImportCoordinator {
         }
         defer { sessionsInProgress.remove(sessionContentURL) }
         do {
-            let pendingDirectories = try fileManager.contentsOfDirectory(
+            let allEntries = try fileManager.contentsOfDirectory(
                 at: sessionContentURL,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            ).filter { $0.lastPathComponent.hasPrefix("pending-") }
-            guard !pendingDirectories.isEmpty else { return .pending("no pending handoff") }
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                options: []
+            )
+            let pendingDirectories = allEntries.filter { $0.lastPathComponent.hasPrefix("pending-") }
+            let hasInFlightCapture = allEntries.contains {
+                $0.lastPathComponent.hasPrefix(".staging-") || $0.lastPathComponent.hasPrefix(".recording-")
+            }
+            guard !pendingDirectories.isEmpty else {
+                if !hasInFlightCapture {
+                    try? await invalidateSessionContent()
+                }
+                return .pending("no pending handoff")
+            }
 
             var outcomes: [Outcome] = []
             var unresolved = false
@@ -116,7 +125,7 @@ final class LockedCaptureImportCoordinator {
                 let outcome = await importHandoff(directory)
                 outcomes.append(outcome)
                 // 격리로 옮겨진 인계분은 세션에 더 남아 있지 않으므로 무효화를 막지 않는다.
-                if !outcome.isDurable, fileManager.fileExists(atPath: directory.path) {
+                if !outcome.isDurable, fileManager.itemExists(at: directory) {
                     unresolved = true
                 }
             }
@@ -135,6 +144,9 @@ final class LockedCaptureImportCoordinator {
 
     private func importHandoff(_ directory: URL) async -> Outcome {
         do {
+            guard isRegularDirectory(directory) else {
+                return try quarantine(directory, reason: "pending handoff is symbolic link or not a directory")
+            }
             let handoffURL = directory.appendingPathComponent("handoff.json")
             guard isRegularFile(handoffURL) else { return try quarantine(directory, reason: "manifest is not a regularFile") }
             let data = try Data(contentsOf: handoffURL)
@@ -174,9 +186,24 @@ final class LockedCaptureImportCoordinator {
         return .quarantined(reason)
     }
 
+    private func isRegularDirectory(_ url: URL) -> Bool {
+        guard (try? fileManager.destinationOfSymbolicLink(atPath: url.path)) == nil else { return false }
+        guard let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey]),
+              values.isSymbolicLink != true,
+              values.isDirectory == true else {
+            return false
+        }
+        return true
+    }
+
     private func isRegularFile(_ url: URL) -> Bool {
         guard (try? fileManager.destinationOfSymbolicLink(atPath: url.path)) == nil else { return false }
-        return (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        guard let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey]),
+              values.isSymbolicLink != true,
+              values.isRegularFile == true else {
+            return false
+        }
+        return true
     }
 
     private func safeFileName(_ name: String) -> Bool {

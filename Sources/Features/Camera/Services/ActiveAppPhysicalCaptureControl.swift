@@ -14,14 +14,16 @@ final class ActiveAppPhysicalCaptureControl {
         valueOptions: .weakMemory
     )
 
-    private let commandCoordinator: CaptureCommandCoordinator
+    let commandCoordinator: CaptureCommandCoordinator
+    private let physicalPrimaryAvailable: @Sendable () -> Bool
     private let capturePhoto: () -> Void
     private let startVideo: () -> Void
     private let stopVideo: () -> Void
     private let isBusy: () -> Bool
     private(set) var primaryBehavior: PrimaryBehavior
-    private var videoCommandActive = false
-    private var primaryEndedArmed = true
+    private(set) var videoCommandActive = false
+    // 앱 실행 직후 이전 버튼에서 떨어지는 고아(orphan) `.ended` 이벤트가 오발사되지 않도록 `false`로 시작한다.
+    private var primaryEndedArmed = false
 
     init(
         primaryBehavior: PrimaryBehavior = .videoToggle,
@@ -29,15 +31,18 @@ final class ActiveAppPhysicalCaptureControl {
         isBusy: @escaping () -> Bool = { false },
         capturePhoto: @escaping () -> Void,
         startVideo: @escaping () -> Void,
-        stopVideo: @escaping () -> Void
+        stopVideo: @escaping () -> Void,
+        diagnosticsLimit: Int = 128
     ) {
         self.primaryBehavior = primaryBehavior
+        self.physicalPrimaryAvailable = physicalPrimaryAvailable
         self.isBusy = isBusy
         self.capturePhoto = capturePhoto
         self.startVideo = startVideo
         self.stopVideo = stopVideo
         commandCoordinator = CaptureCommandCoordinator(
-            capabilities: .init(physicalPrimaryAvailable: physicalPrimaryAvailable)
+            capabilities: .init(physicalPrimaryAvailable: physicalPrimaryAvailable),
+            diagnosticsLimit: diagnosticsLimit
         )
     }
 
@@ -70,7 +75,6 @@ final class ActiveAppPhysicalCaptureControl {
     func performOnScreenVideoToggle() { performVideoToggle(from: .onScreen) }
 
     // 화면 밖 리모컨(Siri·워치)은 토글 대신 원하는 상태를 보낸다. 이미 그 상태면 아무것도 하지 않는다.
-    // 돌려주는 값은 명령이 그 상태로 가 있는지이며, 실제 녹화 여부는 RemoteCaptureControl 이 따로 확인한다.
     func performRemoteVideoStart(from source: CaptureCommandSource) -> Bool {
         if !videoCommandActive { performVideoToggle(from: source) }
         return videoCommandActive
@@ -81,7 +85,45 @@ final class ActiveAppPhysicalCaptureControl {
         return !videoCommandActive
     }
 
+    func performRemotePhoto(from source: CaptureCommandSource) -> Bool {
+        guard !isBusy() else { return false }
+        performPhoto(from: source)
+        return true
+    }
+
+    /// 탭 전환·백그라운드 진입·라이터 오류 등으로 실제 녹화 상태와 `videoCommandActive`가 어긋났을 때 즉시 동기화한다.
+    func syncRecordingState(_ isRecording: Bool) {
+        if isRecording && !videoCommandActive {
+            videoCommandActive = true
+            if commandCoordinator.state == .idle || commandCoordinator.state == .failed {
+                _ = commandCoordinator.submit(.start, from: .onScreen)
+                _ = commandCoordinator.submit(.preparationFinished(success: true), from: .onScreen)
+            }
+        } else if !isRecording && videoCommandActive {
+            videoCommandActive = false
+            switch commandCoordinator.state {
+            case .preparing:
+                _ = commandCoordinator.submit(.preparationFinished(success: true), from: .onScreen)
+                _ = commandCoordinator.submit(.stop, from: .onScreen)
+                finishStopLifecycle(from: .onScreen)
+            case .capturing, .interrupted:
+                _ = commandCoordinator.submit(.stop, from: .onScreen)
+                finishStopLifecycle(from: .onScreen)
+            case .stopping:
+                finishStopLifecycle(from: .onScreen)
+            case .finalizing:
+                _ = commandCoordinator.submit(.finalizationFinished(success: true), from: .onScreen)
+                _ = commandCoordinator.submit(.persistenceFinished(success: true), from: .onScreen)
+            case .persisting:
+                _ = commandCoordinator.submit(.persistenceFinished(success: true), from: .onScreen)
+            case .idle, .failed, .terminated:
+                break
+            }
+        }
+    }
+
     func applicationDidEnterBackground() {
+        primaryEndedArmed = false
         _ = commandCoordinator.submit(.appBackgrounded, from: .onScreen)
         if videoCommandActive {
             stopVideo()
@@ -91,6 +133,7 @@ final class ActiveAppPhysicalCaptureControl {
     }
 
     func captureSessionWasInterrupted() {
+        primaryEndedArmed = false
         _ = commandCoordinator.submit(.interruptionBegan, from: .onScreen)
         if videoCommandActive {
             stopVideo()
@@ -105,7 +148,13 @@ final class ActiveAppPhysicalCaptureControl {
 
     func makeInteraction() -> AVCaptureEventInteraction {
         AVCaptureEventInteraction(primary: { [weak self] event in
-            guard let phase = EventPhase(rawValue: String(describing: event.phase)) else { return }
+            let phase: EventPhase? = switch event.phase {
+            case .began: .began
+            case .ended: .ended
+            case .cancelled: .cancelled
+            @unknown default: nil
+            }
+            guard let phase else { return }
             Task { @MainActor in self?.receive(phase, primary: true) }
         }, secondary: { _ in
             // Secondary is deliberately left to system behavior for this release.
@@ -122,6 +171,16 @@ final class ActiveAppPhysicalCaptureControl {
 
     private func performPhoto(from source: CaptureCommandSource) {
         guard !isBusy() else { return }
+
+        // 영상 녹화 중에도 사진 증거 촬영(photo-during-video)을 허용한다.
+        if videoCommandActive {
+            if source == .physicalPrimary, !physicalPrimaryAvailable() {
+                return
+            }
+            capturePhoto()
+            return
+        }
+
         guard case .accepted = commandCoordinator.submit(.start, from: source) else { return }
         capturePhoto()
         _ = commandCoordinator.submit(.preparationFinished(success: true), from: source)

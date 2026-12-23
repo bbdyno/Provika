@@ -39,12 +39,28 @@ struct TipPurchaseStateMachine: Equatable {
         return true
     }
 
-    mutating func markPending() { guard state == .purchasing else { return }; state = .pending }
+    mutating func markPending() {
+        guard state == .purchasing else { return }
+        state = .pending
+    }
+
     /// StoreKit can confirm a pending purchase later through `Transaction.updates`.
     mutating func markSucceeded() {
         guard state == .purchasing || state == .pending else { return }
         state = .succeeded
     }
-    mutating func markFailed() { guard state == .loading || state == .purchasing else { return }; state = .failed }
-    mutating func markCancelled() { guard state == .purchasing else { return }; state = .cancelled }
+
+    mutating func markFailed() {
+        guard state == .loading || state == .purchasing || state == .pending else { return }
+        state = .failed
+    }
+
+    mutating func markCancelled() {
+        guard state == .purchasing || state == .pending else { return }
+        state = .cancelled
+    }
+
+    mutating func reset() {
+        state = .idle
+    }
 }

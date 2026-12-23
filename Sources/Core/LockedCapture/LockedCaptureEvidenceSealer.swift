@@ -10,11 +10,8 @@ import SwiftData
 import UIKit
 import os
 
-// 잠금 카메라 확장이 넘긴 서명 전 촬영분을 부모 앱의 기존 증거 경로로 봉인한다.
-// 확장은 서명 키에 접근하지 않는다. 사진은 사진 증거 패키지(V2)로, 영상은 앱 안 녹화와 같은 사이드카 경로로 간다.
-//
-// 관측값 원칙: 촬영 시각은 확장이 기록한 값을 그대로 옮기고, 잠금 상태에서 얻지 못한 위치는 비워 둔다.
-// 해상도·프레임률·코덱은 파일에서 읽은 값만 적는다.
+// 잠금 카메라 확장이 넘긴 서명 전 촬영분을 부모 앱의 Evidence V2 경로(사진 V2 / 영상 V2)로 봉인한다.
+// 파일 읽기·해시·파이프라인 검증은 백그라운드에서 수행하고, ModelContext 조회·저장만 MainActor에서 수행한다.
 @MainActor
 struct LockedCaptureEvidenceSealer {
     enum SealError: Error {
@@ -22,17 +19,28 @@ struct LockedCaptureEvidenceSealer {
         case unsupportedMediaType
         case malformedPhoto
         case photoPipeline(PhotoEvidenceCapturePipelineErrorV2)
+        case videoPipeline(VideoEvidenceCapturePipelineErrorV2)
         case existingPackageMismatch
         case missingVideoTrack
     }
 
-    static let photoMediaType = "image/jpeg"
-    static let videoMediaType = "video/quicktime"
+    nonisolated static let photoMediaType = "image/jpeg"
+    nonisolated static let videoMediaType = "video/quicktime"
+    nonisolated static let quarantineMaxAge: TimeInterval = 14 * 24 * 60 * 60
+    nonisolated static let quarantineMaxTotalBytes: Int64 = 256 * 1024 * 1024
 
     let modelContext: ModelContext
     var photoPackageRoot: URL = FileStorage.photoEvidencePackageRoot
+    var videoPackageRoot: URL = FileStorage.videoEvidencePackageRoot
 
     private static let logger = Logger(subsystem: "com.bbdyno.app.provika", category: "LockedCaptureSeal")
+
+    private nonisolated static let utcFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
 
     var dependencies: LockedCaptureImportCoordinator.Dependencies {
         .init(
@@ -43,15 +51,17 @@ struct LockedCaptureEvidenceSealer {
         )
     }
 
-    // MARK: - 검증
+    // MARK: - 검증 (백그라운드 파일 검사)
 
-    /// 봉인 전에 미디어가 주장하는 형식 그대로 읽히는지 확인한다. 촬영 시각이 없는 인계분은 받지 않는다.
-    static func verify(_ mediaURL: URL, _ handoff: LockedCaptureHandoff) async -> Bool? {
+    /// 봉인 전에 미디어가 주장하는 형식 그대로 읽히는지 메인 스레드 바깥에서 확인한다. 촬영 시각이 없는 인계분은 받지 않는다.
+    nonisolated static func verify(_ mediaURL: URL, _ handoff: LockedCaptureHandoff) async -> Bool? {
         guard handoff.capturedDate != nil else { return false }
         switch handoff.mediaType {
         case photoMediaType:
-            guard let data = try? Data(contentsOf: mediaURL) else { return false }
-            return jpegDimensions(of: data) != nil
+            return await Task.detached(priority: .userInitiated) {
+                guard let data = try? Data(contentsOf: mediaURL) else { return false }
+                return jpegDimensions(of: data) != nil
+            }.value
         case videoMediaType:
             let asset = AVURLAsset(url: mediaURL)
             guard (try? await asset.load(.isPlayable)) == true else { return false }
@@ -69,172 +79,194 @@ struct LockedCaptureEvidenceSealer {
         case Self.photoMediaType:
             try await sealPhoto(mediaURL, handoffID: handoff.handoffID, capturedAt: capturedAt)
         case Self.videoMediaType:
-            try await sealVideo(mediaURL, startedAt: capturedAt)
+            try await sealVideo(mediaURL, handoffID: handoff.handoffID, startedAt: capturedAt)
         default:
             throw SealError.unsupportedMediaType
         }
     }
 
     private func sealPhoto(_ mediaURL: URL, handoffID: UUID, capturedAt: Date) async throws {
-        // 인계 ID 를 패키지 ID 로 써서, 봉인 직후 앱이 죽어도 다음 실행에서 같은 촬영분을 두 번 만들지 않는다.
         let recordID = PhotoEvidenceVerticalSliceCoordinator.recordID(forPackageID: handoffID)
         var descriptor = FetchDescriptor<EvidenceRecord>(predicate: #Predicate { $0.id == recordID })
         descriptor.fetchLimit = 1
         guard try modelContext.fetchCount(descriptor) == 0 else { return }
 
-        let data = try Data(contentsOf: mediaURL)
-        guard let dimensions = Self.jpegDimensions(of: data) else { throw SealError.malformedPhoto }
+        let root = photoPackageRoot
+        let metadata = PhotoEvidenceCaptureMetadataV2.current()
 
-        // 패키지는 게시됐지만 기록 저장 전에 중단된 경우. 덮어쓰지 않고, 같은 미디어의 유효한 패키지일 때만 이어 간다.
-        let packageDirectory = photoPackageRoot.appendingPathComponent(handoffID.uuidString.lowercased(), isDirectory: true)
-        if FileManager.default.fileExists(atPath: packageDirectory.path) {
-            guard PhotoEvidencePackageVerifierV2().verify(packageDirectory: packageDirectory) == .valid,
-                  let claimData = try? Data(contentsOf: packageDirectory.appendingPathComponent("claim.json")),
-                  let claim = try? JSONDecoder().decode(PhotoEvidenceClaimV2.self, from: claimData),
-                  claim.media.sha256 == HashCalculator.sha256(of: data) else {
-                throw SealError.existingPackageMismatch
+        let prepared = try await Task.detached(priority: .userInitiated) { () throws -> (URL, PhotoEvidenceClaimV2) in
+            let data = try Data(contentsOf: mediaURL)
+            guard let dimensions = Self.jpegDimensions(of: data) else { throw SealError.malformedPhoto }
+            let digest = HashCalculator.sha256(of: data)
+
+            let packageDirectory = root.appendingPathComponent(handoffID.uuidString.lowercased(), isDirectory: true)
+            if FileManager.default.fileExists(atPath: packageDirectory.path) {
+                guard PhotoEvidencePackageVerifierV2().verify(packageDirectory: packageDirectory) == .valid,
+                      let claimData = try? Data(contentsOf: packageDirectory.appendingPathComponent("claim.json")),
+                      let claim = try? JSONDecoder().decode(PhotoEvidenceClaimV2.self, from: claimData),
+                      claim.media.sha256 == digest else {
+                    throw SealError.existingPackageMismatch
+                }
+                _ = EvidenceThumbnailStore.cachePhotoThumbnail(
+                    from: packageDirectory.appendingPathComponent(claim.media.fileName),
+                    forRecordID: recordID
+                )
+                return (packageDirectory, claim)
             }
-            try PhotoEvidenceVerticalSliceCoordinator.persistRecord(
-                claim: claim, packageDirectory: packageDirectory, modelContext: modelContext
-            )
-            return
-        }
 
-        let pipeline = PhotoEvidenceCapturePipelineV2(rootDirectory: photoPackageRoot, packageIDProvider: { handoffID })
-        let capture = PhotoEvidenceCaptureResultV2(
-            fileData: data,
-            pixelWidth: dimensions.width,
-            pixelHeight: dimensions.height,
-            mediaType: Self.photoMediaType,
-            capturedAt: capturedAt
-        )
-        let outcome = await withCheckedContinuation { continuation in
-            // 잠금 상태에서는 위치를 받지 못했으므로 좌표를 비워 둔다.
-            pipeline.capture(capture, location: nil) { continuation.resume(returning: $0) }
-        }
-        switch outcome {
-        case let .success(publishedDirectory, claim):
-            try PhotoEvidenceVerticalSliceCoordinator.persistRecord(
-                claim: claim, packageDirectory: publishedDirectory, modelContext: modelContext
+            let pipeline = PhotoEvidenceCapturePipelineV2(
+                rootDirectory: root,
+                metadata: metadata,
+                packageIDProvider: { handoffID }
             )
-        case let .failure(error):
-            throw SealError.photoPipeline(error)
-        }
+            let capture = PhotoEvidenceCaptureResultV2(
+                fileData: data,
+                pixelWidth: dimensions.width,
+                pixelHeight: dimensions.height,
+                mediaType: Self.photoMediaType,
+                capturedAt: capturedAt
+            )
+            let outcome = await withCheckedContinuation { continuation in
+                // 잠금 상태에서는 위치를 받지 못했으므로 좌표를 비워 둔다.
+                pipeline.capture(capture, location: nil) { continuation.resume(returning: $0) }
+            }
+            switch outcome {
+            case let .success(publishedDirectory, claim):
+                _ = EvidenceThumbnailStore.cachePhotoThumbnail(
+                    from: publishedDirectory.appendingPathComponent(claim.media.fileName),
+                    forRecordID: recordID
+                )
+                return (publishedDirectory, claim)
+            case let .failure(error):
+                throw SealError.photoPipeline(error)
+            }
+        }.value
+
+        try PhotoEvidenceVerticalSliceCoordinator.persistRecord(
+            claim: prepared.1,
+            packageDirectory: prepared.0,
+            modelContext: modelContext
+        )
     }
 
-    private func sealVideo(_ mediaURL: URL, startedAt: Date) async throws {
-        let hash = try await Task.detached { try HashCalculator.sha256(of: mediaURL) }.value
-        // 같은 해시의 녹화가 이미 있으면 이전 실행에서 봉인이 끝난 것이다.
-        var descriptor = FetchDescriptor<Recording>(predicate: #Predicate { $0.fileHash == hash })
-        descriptor.fetchLimit = 1
-        guard try modelContext.fetchCount(descriptor) == 0 else { return }
+    private func sealVideo(_ mediaURL: URL, handoffID: UUID, startedAt: Date) async throws {
+        let recordID = "video-package:\(handoffID.uuidString.lowercased())"
+        var idDescriptor = FetchDescriptor<EvidenceRecord>(predicate: #Predicate { $0.id == recordID })
+        idDescriptor.fetchLimit = 1
+        guard try modelContext.fetchCount(idDescriptor) == 0 else { return }
 
-        let observation = try await Self.observeVideo(at: mediaURL)
+        let hash = try await Task.detached(priority: .userInitiated) {
+            try HashCalculator.sha256(of: mediaURL)
+        }.value
 
-        let videoURL = FileStorage.generateFileURL(for: startedAt, extension: "mov")
-        let sidecarURL = videoURL.deletingPathExtension().appendingPathExtension("json")
-        let stagingURL = videoURL.deletingLastPathComponent()
-            .appendingPathComponent(".import-\(UUID().uuidString).mov")
-        let fileManager = FileManager.default
-        var published = false
-        defer {
-            try? fileManager.removeItem(at: stagingURL)
-            if !published {
-                try? fileManager.removeItem(at: videoURL)
-                try? fileManager.removeItem(at: sidecarURL)
+        var hashDescriptor = FetchDescriptor<EvidenceRecord>(predicate: #Predicate { $0.contentHash == hash })
+        hashDescriptor.fetchLimit = 1
+        guard try modelContext.fetchCount(hashDescriptor) == 0 else { return }
+
+        let root = videoPackageRoot
+        let deviceModel = UIDevice.current.model
+        let systemVersion = "iOS \(UIDevice.current.systemVersion)"
+        let metadata = VideoEvidenceCaptureMetadataV2.current(
+            deviceModel: deviceModel,
+            systemVersion: systemVersion
+        )
+        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+
+        let prepared = try await Task.detached(priority: .userInitiated) { () async throws -> (URL, VideoEvidenceClaimV2, TimeInterval?) in
+            let asset = AVURLAsset(url: mediaURL)
+            let videoTracks = try await asset.loadTracks(withMediaType: .video)
+            guard !videoTracks.isEmpty else { throw SealError.missingVideoTrack }
+            let rawDuration = try await asset.load(.duration)
+            let validDuration: TimeInterval? = (rawDuration.isNumeric && rawDuration.seconds >= 0)
+                ? rawDuration.seconds
+                : nil
+
+            let packageDirectory = root.appendingPathComponent(handoffID.uuidString.lowercased(), isDirectory: true)
+            if FileManager.default.fileExists(atPath: packageDirectory.path) {
+                guard VideoEvidencePackageVerifierV2().verify(packageDirectory: packageDirectory) == .valid,
+                      let claimData = try? Data(contentsOf: packageDirectory.appendingPathComponent("claim.json")),
+                      let claim = try? JSONDecoder().decode(VideoEvidenceClaimV2.self, from: claimData),
+                      claim.media.sha256 == hash else {
+                    throw SealError.existingPackageMismatch
+                }
+                _ = await EvidenceThumbnailStore.cacheVideoThumbnail(
+                    from: packageDirectory.appendingPathComponent(claim.media.fileName),
+                    forRecordID: recordID
+                )
+                return (packageDirectory, claim, validDuration)
             }
-        }
 
-        // 세션 콘텐츠의 원본은 봉인이 끝날 때까지 남겨 둔다. 복사본을 숨김 이름으로 만든 뒤 한 번에 옮긴다.
-        try await Task.detached { try FileManager.default.copyItem(at: mediaURL, to: stagingURL) }.value
-        guard !fileManager.fileExists(atPath: videoURL.path), !fileManager.fileExists(atPath: sidecarURL.path) else {
-            throw CocoaError(.fileWriteFileExists)
-        }
-        try fileManager.moveItem(at: stagingURL, to: videoURL)
+            let hasAudioTrack = !((try? await asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty
+            let micAuth: VideoMicrophoneAuthorization = hasAudioTrack
+                ? .authorized
+                : CaptureService.mapMicrophoneAuthorization(micStatus)
+            let silentDecision: VideoSilentRecordingDecision = hasAudioTrack
+                ? .disallow
+                : .allowWhenMicrophoneDenied
+            let audioObservation = VideoAudioPermissionObservation(
+                microphoneAuthorization: micAuth,
+                silentRecordingDecision: silentDecision,
+                audioIncluded: hasAudioTrack
+            )
 
-        var metadata = RecordingMetadata.create(
-            id: videoURL.deletingPathExtension().lastPathComponent,
-            device: .init(
-                model: UIDevice.current.name,
-                systemVersion: "iOS \(UIDevice.current.systemVersion)",
-                identifierForVendor: UIDevice.current.identifierForVendor?.uuidString
-            ),
-            resolution: "\(observation.width)x\(observation.height)",
-            frameRate: observation.frameRate,
-            codec: observation.codec,
-            startedAt: startedAt
-        )
-        // 서명에 실패하면 서명 없는 증거를 만들지 않고 다음 기회로 미룬다.
-        let signatureService = SignatureService()
-        metadata.integrity = .init(
-            algorithm: "SHA-256",
-            hash: hash,
-            signatureAlgorithm: "ECDSA-P256-SHA256",
-            signature: try signatureService.sign(data: Data(hash.utf8)).base64EncodedString(),
-            publicKey: try signatureService.publicKeyPEM()
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(metadata).write(to: sidecarURL, options: .atomic)
+            let fileManager = FileManager.default
+            _ = FileStorage.ensureDirectoryExcludedFromBackup(root, fileManager: fileManager)
+            let stagingURL = root.appendingPathComponent(".locked-import-\(UUID().uuidString.lowercased()).mov")
+            defer { try? fileManager.removeItem(at: stagingURL) }
+            try fileManager.copyItem(at: mediaURL, to: stagingURL)
 
-        let recording = Recording(
-            id: metadata.id,
-            createdAt: startedAt,
-            duration: observation.duration,
-            fileURL: videoURL,
-            sidecarURL: sidecarURL,
-            fileHash: hash
+            let pipeline = VideoEvidenceCapturePipelineV2(
+                rootDirectory: root,
+                metadata: metadata,
+                packageIDProvider: { handoffID }
+            )
+            let input = VideoEvidenceCaptureInputV2(
+                stagedVideoURL: stagingURL,
+                capturedAtUTC: Self.utcFormatter.string(from: startedAt),
+                finalizedAtUTC: Self.utcFormatter.string(from: Date()),
+                audioObservation: audioObservation,
+                location: nil
+            )
+
+            switch pipeline.publish(input) {
+            case let .completed(publishedDirectory, derivativeEligible):
+                let claimData = try Data(contentsOf: publishedDirectory.appendingPathComponent("claim.json"))
+                let claim = try JSONDecoder().decode(VideoEvidenceClaimV2.self, from: claimData)
+                if derivativeEligible {
+                    _ = await EvidenceThumbnailStore.cacheVideoThumbnail(
+                        from: publishedDirectory.appendingPathComponent(claim.media.fileName),
+                        forRecordID: recordID
+                    )
+                }
+                return (publishedDirectory, claim, validDuration)
+            case let .failed(error):
+                throw SealError.videoPipeline(error)
+            }
+        }.value
+
+        let record = EvidenceRecord(
+            id: recordID,
+            schemaVersion: 2,
+            capturedAt: startedAt,
+            evidenceKindRawValue: EvidenceKind.videoEvidence.rawValue,
+            verificationStateRawValue: EvidenceVerificationState.verified.rawValue,
+            packagePath: prepared.0.path,
+            contentHash: prepared.1.media.sha256,
+            duration: prepared.2
         )
-        modelContext.insert(recording)
+        modelContext.insert(record)
         do {
             try modelContext.save()
+            Self.logger.info("잠금 촬영 영상 V2 봉인 완료: \(recordID, privacy: .public)")
         } catch {
-            modelContext.delete(recording)
+            modelContext.delete(record)
             throw error
         }
-        published = true
-        Self.logger.info("잠금 촬영 영상 봉인 완료: \(metadata.id)")
     }
 
-    // MARK: - 관측
+    // MARK: - 관측 헬퍼
 
-    private struct VideoObservation {
-        let width: Int
-        let height: Int
-        let frameRate: Int
-        let codec: String
-        let duration: TimeInterval
-    }
-
-    private static func observeVideo(at url: URL) async throws -> VideoObservation {
-        let asset = AVURLAsset(url: url)
-        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
-            throw SealError.missingVideoTrack
-        }
-        let duration = try await asset.load(.duration)
-        let (naturalSize, transform, frameRate, formats) = try await track.load(
-            .naturalSize, .preferredTransform, .nominalFrameRate, .formatDescriptions
-        )
-        let displaySize = naturalSize.applying(transform)
-        return VideoObservation(
-            width: Int(abs(displaySize.width).rounded()),
-            height: Int(abs(displaySize.height).rounded()),
-            frameRate: Int(frameRate.rounded()),
-            codec: codecName(formats.first?.mediaSubType),
-            duration: duration.seconds
-        )
-    }
-
-    private static func codecName(_ subType: CMFormatDescription.MediaSubType?) -> String {
-        switch subType {
-        case .hevc?: "hevc"
-        case .h264?: "h264"
-        case let other?: other.description
-        case nil: "unknown"
-        }
-    }
-
-    private static func jpegDimensions(of data: Data) -> (width: Int, height: Int)? {
+    nonisolated private static func jpegDimensions(of data: Data) -> (width: Int, height: Int)? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(source) == 1,
               CGImageSourceGetType(source) == "public.jpeg" as CFString,
@@ -245,19 +277,86 @@ struct LockedCaptureEvidenceSealer {
         return (width, height)
     }
 
-    // MARK: - 격리
+    // MARK: - 격리 및 용량/기간 정리
 
-    /// 받을 수 없는 인계분을 지우지 않고 앱 저장소의 격리 폴더로 옮긴다.
-    static func quarantine(_ directory: URL, reason: String) throws {
+    /// 받을 수 없는 인계분을 지우지 않고 앱 저장소의 격리 폴더(백업 제외)로 옮긴 뒤 보존 한도에 맞춰 정리한다.
+    nonisolated static func quarantine(_ directory: URL, reason: String) throws {
         let fileManager = FileManager.default
-        let root = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("LockedCaptureQuarantine", isDirectory: true)
-        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        let root = FileStorage.lockedCaptureQuarantineRoot
         var destination = root.appendingPathComponent(directory.lastPathComponent, isDirectory: true)
-        if fileManager.fileExists(atPath: destination.path) {
+        if fileManager.itemExists(at: destination) {
             destination = root.appendingPathComponent("\(directory.lastPathComponent)-\(UUID().uuidString)", isDirectory: true)
         }
         try fileManager.moveItem(at: directory, to: destination)
+        pruneQuarantine(
+            in: root,
+            maxAge: quarantineMaxAge,
+            maxTotalBytes: quarantineMaxTotalBytes,
+            fileManager: fileManager
+        )
         logger.warning("잠금 촬영 인계분 격리: \(reason, privacy: .public)")
+    }
+
+    nonisolated static func pruneQuarantine(
+        in root: URL,
+        maxAge: TimeInterval = quarantineMaxAge,
+        maxTotalBytes: Int64 = quarantineMaxTotalBytes,
+        now: Date = Date(),
+        fileManager: FileManager = .default
+    ) {
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey],
+            options: []
+        ) else { return }
+
+        struct QuarantineItem {
+            let url: URL
+            let date: Date
+            let bytes: Int64
+        }
+
+        var remaining: [QuarantineItem] = []
+        for entry in entries {
+            let values = try? entry.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey])
+            let timestamp = values?.contentModificationDate ?? values?.creationDate ?? .distantPast
+            if timestamp <= now, now.timeIntervalSince(timestamp) > maxAge {
+                try? fileManager.removeItem(at: entry)
+                continue
+            }
+            let size = directoryByteSize(at: entry, fileManager: fileManager)
+            remaining.append(QuarantineItem(url: entry, date: timestamp, bytes: size))
+        }
+
+        var totalBytes = remaining.reduce(Int64(0)) { $0 + $1.bytes }
+        if totalBytes > maxTotalBytes {
+            for item in remaining.sorted(by: { $0.date < $1.date }) {
+                guard totalBytes > maxTotalBytes else { break }
+                try? fileManager.removeItem(at: item.url)
+                totalBytes -= item.bytes
+            }
+        }
+    }
+
+    nonisolated private static func directoryByteSize(at url: URL, fileManager: FileManager) -> Int64 {
+        if let directSize = (try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])),
+           directSize.isRegularFile == true,
+           let size = directSize.fileSize {
+            return Int64(size)
+        }
+        guard let enumerator = fileManager.enumerator(
+            at: url,
+            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+            options: []
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let child as URL in enumerator {
+            if let values = try? child.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+               values.isRegularFile == true,
+               let size = values.fileSize {
+                total += Int64(size)
+            }
+        }
+        return total
     }
 }

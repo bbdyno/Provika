@@ -12,6 +12,8 @@ import os
 @MainActor
 @Observable
 final class TipStore {
+    static let shared = TipStore()
+
     enum Tier: String, CaseIterable, Identifiable {
         case small  = "com.provika.tip.item.small"
         case medium = "com.provika.tip.item.medium"
@@ -37,16 +39,12 @@ final class TipStore {
     var showThankYou = false
 
     private let logger = Logger(subsystem: "com.bbdyno.app.provika", category: "TipStore")
-    // Observation 추적 대상 아님 + Task 자체가 thread-safe — deinit에서 cancel만 호출.
     @ObservationIgnored
     private nonisolated(unsafe) var updatesTask: Task<Void, Never>?
 
-    init() {
-        // 오프라인 중 결제가 뒤늦게 검증되어 들어오는 트랜잭션도 즉시 finish
-        updatesTask = Task { [weak self] in
-            for await result in Transaction.updates {
-                await self?.finishIfVerified(result)
-            }
+    init(startObservingImmediately: Bool = false) {
+        if startObservingImmediately {
+            startObservingTransactions()
         }
     }
 
@@ -54,7 +52,20 @@ final class TipStore {
         updatesTask?.cancel()
     }
 
+    func startObservingTransactions() {
+        guard updatesTask == nil else { return }
+        updatesTask = Task { [weak self] in
+            for await result in Transaction.unfinished {
+                await self?.handleTransactionUpdate(result)
+            }
+            for await result in Transaction.updates {
+                await self?.handleTransactionUpdate(result)
+            }
+        }
+    }
+
     func loadProducts() async {
+        startObservingTransactions()
         guard products.isEmpty else { return }
         guard purchaseState.beginLoading() else { return }
         lastError = nil
@@ -76,6 +87,8 @@ final class TipStore {
     }
 
     func purchase(_ product: Product) async {
+        startObservingTransactions()
+        guard Tier(rawValue: product.id) != nil else { return }
         guard purchaseState.beginPurchase() else { return }
         purchasingProductID = product.id
         lastError = nil
@@ -104,6 +117,9 @@ final class TipStore {
     private func completePurchase(_ result: VerificationResult<Transaction>) async throws {
         switch result {
         case .verified(let transaction):
+            guard Tier(rawValue: transaction.productID) != nil else {
+                throw TipStoreError.unexpectedProduct
+            }
             await transaction.finish()
             purchaseState.markSucceeded()
             showThankYou = true
@@ -112,18 +128,27 @@ final class TipStore {
         }
     }
 
-    private func finishIfVerified(_ result: VerificationResult<Transaction>) async {
-        if case .verified(let transaction) = result {
+    func handleTransactionUpdate(_ result: VerificationResult<Transaction>) async {
+        switch result {
+        case .verified(let transaction):
+            guard Tier(rawValue: transaction.productID) != nil else { return }
             await transaction.finish()
-            // A purchase awaiting approval completes on this stream rather than
-            // in the original `purchase()` call. Do not leave the UI busy once
-            // StoreKit has supplied a verified transaction.
             if purchaseState.state == .pending {
                 purchaseState.markSucceeded()
                 showThankYou = true
             }
+        case .unverified(let transaction, _):
+            guard Tier(rawValue: transaction.productID) != nil else { return }
+            if purchaseState.state == .pending {
+                purchaseState.markFailed()
+                lastError = ProvikaStrings.Localizable.Support.Error.generic
+                logger.error("Tip purchase failed")
+            }
         }
     }
 
-    private enum TipStoreError: Error { case unverifiedTransaction }
+    private enum TipStoreError: Error {
+        case unverifiedTransaction
+        case unexpectedProduct
+    }
 }

@@ -21,11 +21,7 @@ struct LaunchCameraControlWidget: ControlWidget {
                 Label {
                     Text("widget.launchCamera.title", bundle: .main)
                 } icon: {
-                    Image("WidgetRecordIcon", bundle: .module)
-                        .renderingMode(.original)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 22, height: 22)
+                    Image(systemName: "record.circle.fill")
                 }
             }
         }

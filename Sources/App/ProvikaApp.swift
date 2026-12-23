@@ -5,7 +5,9 @@
 //  Created by bbdyno on 4/16/26.
 //
 
+#if DEBUG
 import FirebaseCore
+#endif
 import SwiftData
 import SwiftUI
 
@@ -15,11 +17,14 @@ struct ProvikaApp: App {
     @State private var pendingLaunchAction = PendingLaunchAction.shared
 
     init() {
-        // 공개 저장소의 깨끗한 체크아웃에서도 앱과 테스트를 실행할 수 있어야 한다.
-        // Firebase 설정 파일이 있는 배포/개발 환경에서만 Analytics를 구성한다.
+        #if DEBUG
+        // 출시(Release) 빌드는 PrivacyInfo.xcprivacy 및 개인정보 처리방침과 일치하도록 분석 SDK를 절대 초기화하지 않는다.
         if Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil {
             FirebaseApp.configure()
         }
+        #endif
+        // 앱 시작 직후 미완료·지연 승인(Ask to Buy) StoreKit 트랜잭션 관찰을 시작한다.
+        TipStore.shared.startObservingTransactions()
         // 워치가 보낸 명령이 앱을 백그라운드로 깨운 경우에도 바로 응답할 수 있도록 실행 직후 연결한다.
         PhoneWatchBridge.shared.activate()
     }

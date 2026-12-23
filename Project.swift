@@ -8,9 +8,10 @@ var appResources: ResourceFileElements = [
     .glob(pattern: "Resources/**", excluding: ["Resources/Widgets/**", "Resources/LockedCapture/**", "Resources/Watch/**"])
 ]
 
-// GoogleService-Info.plist는 로컬 Firebase 설정이며 저장소에 포함하지 않는다.
-// 파일이 있는 개발 환경에서만 앱 번들 리소스로 추가한다.
-if FileManager.default.fileExists(atPath: "GoogleService-Info.plist") {
+// GoogleService-Info.plist는 로컬 개발 전용이며, 개인정보 처리방침("출시 빌드에는 분석 SDK 미수집")을
+// 준수하기 위해 명시적 환경변수(PROVIKA_BUNDLE_FIREBASE=1)가 있을 때만 번들에 포함한다.
+if ProcessInfo.processInfo.environment["PROVIKA_BUNDLE_FIREBASE"] == "1",
+   FileManager.default.fileExists(atPath: "GoogleService-Info.plist") {
     appResources.resources.append(.glob(pattern: "GoogleService-Info.plist"))
 }
 
@@ -54,7 +55,7 @@ let project = Project(
                 "UISupportedInterfaceOrientations": [
                     "UIInterfaceOrientationPortrait"
                 ],
-                "UIBackgroundModes": ["audio"],
+                "FIREBASE_ANALYTICS_COLLECTION_ENABLED": false,
                 // English fallback. InfoPlist.xcstrings supplies all five supported locales at runtime.
                 "NSCameraUsageDescription": "Provika uses the camera to record traffic violation evidence videos.",
                 "NSMicrophoneUsageDescription": "Provika records audio for evidence integrity.",
@@ -84,6 +85,8 @@ let project = Project(
             deploymentTargets: deploymentTargets,
             infoPlist: .extendingDefault(with: [
                 "CFBundleDisplayName": "Provika Widgets",
+                "CFBundleShortVersionString": "$(MARKETING_VERSION)",
+                "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
                 "NSExtension": [
                     "NSExtensionPointIdentifier": "com.apple.widgetkit-extension"
                 ]
@@ -105,6 +108,11 @@ let project = Project(
             deploymentTargets: deploymentTargets,
             infoPlist: .extendingDefault(with: [
                 "CFBundleDisplayName": "Provika Camera",
+                "CFBundleShortVersionString": "$(MARKETING_VERSION)",
+                "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+                "UISupportedInterfaceOrientations": [
+                    "UIInterfaceOrientationPortrait"
+                ],
                 "EXAppExtensionAttributes": [
                     "EXExtensionPointIdentifier": "com.apple.securecapture"
                 ],

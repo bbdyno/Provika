@@ -9,7 +9,7 @@ import StoreKit
 import SwiftUI
 
 struct SupportDeveloperView: View {
-    @State private var store = TipStore()
+    @State private var store = TipStore.shared
 
     var body: some View {
         List {
@@ -28,11 +28,23 @@ struct SupportDeveloperView: View {
                         Spacer()
                     }
                 } else if store.products.isEmpty {
-                    ContentUnavailableView(
-                        ProvikaStrings.Localizable.Support.Unavailable.title,
-                        systemImage: "heart.slash",
-                        description: Text(ProvikaStrings.Localizable.Support.Unavailable.message)
-                    )
+                    ContentUnavailableView {
+                        Label(
+                            ProvikaStrings.Localizable.Support.Unavailable.title,
+                            systemImage: "heart.slash"
+                        )
+                    } description: {
+                        Text(ProvikaStrings.Localizable.Support.Unavailable.message)
+                    } actions: {
+                        Button(ProvikaStrings.Localizable.Support.retry) {
+                            Task { await store.loadProducts() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .accessibilityLabel(ProvikaStrings.Localizable.Support.retry)
+                        .accessibilityValue(ProvikaStrings.Localizable.Support.retry)
+                        .accessibilityIdentifier("supportRetryButton")
+                    }
                 } else {
                     ForEach(store.products, id: \.id) { product in
                         tipRow(for: product)

@@ -4,6 +4,8 @@ import XCTest
 
 final class ChinaAppStoreReadinessTests: XCTestCase {
     func testMetadataCandidateCoversRequiredFields() throws {
+        let url = repositoryURL("Release/ChinaMainland/AppStoreMetadata.zh-Hans.json")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path), "Local gitignored Release/ChinaMainland draft is not present in this checkout.")
         let value = try metadata()
         for key in ["schemaVersion", "versionString", "locale", "appName", "subtitle", "description", "keywords", "promotionalText", "releaseNotes", "screenshotCopy", "previewCaptions", "privacyURL", "supportURL", "reviewNotes", "usageDescriptions", "storeKitProducts", "restoreCopy", "productPageStatus", "qualifiedLanguageReview", "claimsPolicyVersion"] {
             XCTAssertNotNil(value[key], key)
@@ -40,6 +42,13 @@ final class ChinaAppStoreReadinessTests: XCTestCase {
     }
 
     func testProhibitedClaimsScanAllReleaseSurfaces() throws {
+        let metadataURL = repositoryURL("Release/ChinaMainland/AppStoreMetadata.zh-Hans.json")
+        let checklistURL = repositoryURL("Release/ChinaMainland/ChinaReleaseChecklist.md")
+        try XCTSkipUnless(
+            FileManager.default.fileExists(atPath: metadataURL.path)
+                && FileManager.default.fileExists(atPath: checklistURL.path),
+            "Local gitignored Release/ChinaMainland drafts are not present in this checkout."
+        )
         let surfaces = try [
             source("Release/ChinaMainland/AppStoreMetadata.zh-Hans.json"),
             source("Release/ChinaMainland/ChinaReleaseChecklist.md")
