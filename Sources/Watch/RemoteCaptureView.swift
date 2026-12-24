@@ -111,8 +111,13 @@ struct RemoteCaptureView: View {
                 }
                 .foregroundStyle(.red)
             } else if snapshot.preRollSeconds > 0 {
-                Text("watch.status.prerecord \(snapshot.preRollSeconds)")
-                    .foregroundStyle(.orange)
+                Text(
+                    verbatim: String(
+                        format: NSLocalizedString("watch.status.prerecord", comment: ""),
+                        Int64(snapshot.preRollSeconds)
+                    )
+                )
+                .foregroundStyle(.orange)
             } else {
                 Text("watch.status.ready")
             }

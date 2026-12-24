@@ -46,6 +46,9 @@ final class WatchRemoteModel: NSObject {
     }
 
     func activate() {
+        #if DEBUG
+        if applyDebugScreenshotStateIfRequested() { return }
+        #endif
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         if session.delegate == nil {
@@ -57,6 +60,9 @@ final class WatchRemoteModel: NSObject {
     }
 
     func refresh() {
+        #if DEBUG
+        if applyDebugScreenshotStateIfRequested() { return }
+        #endif
         let session = WCSession.default
         guard session.activationState == .activated else { return }
         guard session.isReachable else {
@@ -65,6 +71,35 @@ final class WatchRemoteModel: NSObject {
         }
         send(.status)
     }
+
+    #if DEBUG
+    private func applyDebugScreenshotStateIfRequested() -> Bool {
+        let args = ProcessInfo.processInfo.arguments
+        guard let idx = args.firstIndex(of: "-ProvikaWatchScreenshotState"), idx + 1 < args.count else {
+            return false
+        }
+        link = .connected
+        isSending = false
+        lastRequestFailed = false
+        switch args[idx + 1] {
+        case "recording":
+            snapshot = RemoteCaptureSnapshot(
+                available: true,
+                recording: true,
+                startedAt: Date().addingTimeInterval(-18),
+                preRollSeconds: 15
+            )
+        default:
+            snapshot = RemoteCaptureSnapshot(
+                available: true,
+                recording: false,
+                startedAt: nil,
+                preRollSeconds: 15
+            )
+        }
+        return true
+    }
+    #endif
 
     func primaryAction() {
         guard canSend else { return }

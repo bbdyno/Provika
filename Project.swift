@@ -26,7 +26,7 @@ let project = Project(
         base: [
             "DEVELOPMENT_TEAM": "M79H9K226Y",
             "MARKETING_VERSION": "2.1.0",
-            "CURRENT_PROJECT_VERSION": "2026.12.24.1",
+            "CURRENT_PROJECT_VERSION": "2026.12.24.2",
             "IPHONEOS_DEPLOYMENT_TARGET": "18.0",
             "SWIFT_VERSION": "5.9",
             "ENABLE_USER_SCRIPT_SANDBOXING": "YES",
