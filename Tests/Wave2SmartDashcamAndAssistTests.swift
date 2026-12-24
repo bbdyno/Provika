@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import CoreImage
+import CoreLocation
 import CoreVideo
 import Foundation
 import Security
@@ -317,7 +318,168 @@ final class Wave2SmartDashcamAndAssistTests: XCTestCase {
         XCTAssertEqual(VideoEvidencePackageVerifierV2().verify(packageDirectory: packageDir), .valid)
     }
 
-    // MARK: - 5. Remote Auto-Switch to Camera Tab
+    // MARK: - 5. End-to-End Photo V2 & Video V2 ZIP Export (with 2-Page PDF & Assist Clip)
+
+    func testPhotoV2AndVideoV2ExportedZIPArchivesWithPDFAndAssistHighlightVerifyEndToEnd() async throws {
+        let key = try makeEphemeralKey()
+        let signer = Wave2TestSigner(key: key)
+        let pubKey = Wave2TestPublicKey(key: key)
+
+        // 1) Real Photo V2 Package -> Exported ZIP (with Evidence Report.pdf)
+        let photoRoot = tempRoot.appendingPathComponent("PhotoPackages", isDirectory: true)
+        let photoFinalizer = PhotoEvidencePackageFinalizerV2(signer: signer, publicKeyProvider: pubKey)
+        let photoPipeline = PhotoEvidenceCapturePipelineV2(
+            rootDirectory: photoRoot,
+            metadata: .init(appName: "Provika", appVersion: "2.0.1", appBuild: "201", deviceModel: "iPhone", systemVersion: "iOS 18.0"),
+            finalizer: photoFinalizer
+        )
+        let photoCG = try makeTestPatternCGImage(width: 640, height: 480, sharpEdges: true)
+        let jpegData = try XCTUnwrap(UIImage(cgImage: photoCG).jpegData(compressionQuality: 0.92))
+        let photoCaptureInput = PhotoEvidenceCaptureResultV2(
+            fileData: jpegData,
+            pixelWidth: 640,
+            pixelHeight: 480,
+            mediaType: "image/jpeg",
+            capturedAt: Date(timeIntervalSince1970: 1_756_555_200)
+        )
+        let photoLocation = CLLocation(
+            coordinate: .init(latitude: 37.5665, longitude: 126.9780),
+            altitude: 38.0,
+            horizontalAccuracy: 4.2,
+            verticalAccuracy: 5.0,
+            course: 90.0,
+            speed: 8.5,
+            timestamp: Date(timeIntervalSince1970: 1_756_555_200)
+        )
+        let photoOutcome: PhotoEvidenceCapturePipelineResultV2 = await withCheckedContinuation { continuation in
+            photoPipeline.capture(photoCaptureInput, location: photoLocation) { result in
+                continuation.resume(returning: result)
+            }
+        }
+        guard case let .success(photoPackageDir, _) = photoOutcome else {
+            return XCTFail("Expected valid Photo V2 package, got \(photoOutcome)")
+        }
+
+        let photoZipURL = tempRoot.appendingPathComponent("ios-photo-v2-export.zip")
+        XCTAssertEqual(
+            EvidenceExportService().exportPhotoPackage(
+                packageDirectory: photoPackageDir,
+                destination: photoZipURL,
+                reportLanguage: .korean
+            ),
+            .success(photoZipURL)
+        )
+        XCTAssertEqual(ExternalEvidenceZIPVerifier().verifyArchive(at: photoZipURL), .valid(.photoV2))
+        let photoZipData = try Data(contentsOf: photoZipURL)
+        XCTAssertNotNil(photoZipData.range(of: Data("Evidence Report.pdf".utf8)))
+        let extractedPhotoPDF = try extractStoredEntry(named: "Evidence Report.pdf", from: photoZipData)
+        let photoPDFDoc = try XCTUnwrap(CGPDFDocument(CGDataProvider(data: extractedPhotoPDF as CFData)!))
+        XCTAssertEqual(photoPDFDoc.numberOfPages, 1)
+
+        // 2) Real Video V2 Package + Assist Highlight Clip -> Exported ZIP (with 2-page visual Evidence Report.pdf + assist/assist_highlight.mp4)
+        let stagedMOV = try await writePlayableTestMOV(at: tempRoot.appendingPathComponent("e2e-source.mov"), frameCount: 24, fps: 12)
+        let videoRoot = tempRoot.appendingPathComponent("VideoPackagesE2E", isDirectory: true)
+        let videoFinalizer = VideoEvidencePackageFinalizerV2(signer: signer, publicKeyProvider: pubKey)
+        let videoPipeline = VideoEvidenceCapturePipelineV2(
+            rootDirectory: videoRoot,
+            metadata: .init(appVersion: "2.0.1", appBuild: "201", deviceModel: "iPhone", systemVersion: "iOS 18.0"),
+            finalizer: videoFinalizer
+        )
+        let videoPub = videoPipeline.publish(.init(
+            stagedVideoURL: stagedMOV,
+            capturedAtUTC: "2026-08-30T12:00:00.000Z",
+            finalizedAtUTC: "2026-08-30T12:00:02.000Z",
+            audioObservation: .init(microphoneAuthorization: .denied, silentRecordingDecision: .allowWhenMicrophoneDenied, audioIncluded: false),
+            location: .init(lat: 37.5665, lng: 126.9780, horizontalAccuracyMeters: 4.0)
+        ))
+        guard case let .completed(videoPackageDir, _) = videoPub else {
+            return XCTFail("Expected valid Video V2 package, got \(videoPub)")
+        }
+
+        let originalMOV = videoPackageDir.appendingPathComponent("original.mov")
+        let videoSHA256 = try HashCalculator.sha256(of: originalMOV)
+        let videoClaim = try JSONDecoder().decode(
+            VideoEvidenceClaimV2.self,
+            from: Data(contentsOf: videoPackageDir.appendingPathComponent("claim.json"))
+        )
+        let pkgKey = EvidenceAssistStore.packageKey(forPackageID: videoClaim.packageID)
+        let roi = EvidenceAssistMetadata.NormalizedROI(x: 0.35, y: 0.45, width: 0.30, height: 0.20)
+        let assistMeta = EvidenceAssistMetadata(
+            packageKey: pkgKey,
+            plateCandidates: [
+                .init(text: "12가 3456", normalizedText: "12가3456", confidence: 0.94, sharpnessScore: 340, boundingBox: roi, observedOffsetSeconds: 1.0)
+            ],
+            bookmarks: [
+                .init(offsetSeconds: 1.0, kind: .manual, label: "Thrown object")
+            ],
+            primaryROI: roi
+        )
+        try EvidenceAssistStore.save(assistMeta)
+        let storeHighlightURL = EvidenceAssistStore.highlightVideoURL(forKey: pkgKey)
+        defer {
+            try? FileManager.default.removeItem(at: EvidenceAssistStore.metadataURL(forKey: pkgKey))
+            try? FileManager.default.removeItem(at: storeHighlightURL)
+        }
+        _ = try await EvidenceAssistMediaProcessor.generateZoomSlowMoAssistClip(
+            sourceVideoURL: originalMOV,
+            originalSHA256: videoSHA256,
+            assist: assistMeta,
+            packageKey: pkgKey,
+            destinationURL: storeHighlightURL
+        )
+
+        let videoZipURL = tempRoot.appendingPathComponent("ios-video-v2-export.zip")
+        XCTAssertEqual(
+            EvidenceExportService().exportVideoPackage(
+                packageDirectory: videoPackageDir,
+                destination: videoZipURL,
+                reportLanguage: .korean
+            ),
+            .success(videoZipURL)
+        )
+        XCTAssertEqual(ExternalEvidenceZIPVerifier().verifyArchive(at: videoZipURL), .valid(.videoV2))
+        let videoZipData = try Data(contentsOf: videoZipURL)
+        XCTAssertNotNil(videoZipData.range(of: Data("Evidence Report.pdf".utf8)))
+        XCTAssertNotNil(videoZipData.range(of: Data("assist/assist_highlight.mp4".utf8)))
+        let extractedVideoPDF = try extractStoredEntry(named: "Evidence Report.pdf", from: videoZipData)
+        let videoPDFDoc = try XCTUnwrap(CGPDFDocument(CGDataProvider(data: extractedVideoPDF as CFData)!))
+        XCTAssertEqual(videoPDFDoc.numberOfPages, 2)
+
+        if let exportDirPath = ProcessInfo.processInfo.environment["PROVIKA_E2E_EXPORT_DIR"],
+           !exportDirPath.isEmpty {
+            let exportDir = URL(fileURLWithPath: exportDirPath, isDirectory: true)
+            try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+            let outPhotoZip = exportDir.appendingPathComponent("ios-photo-v2-export.zip")
+            let outVideoZip = exportDir.appendingPathComponent("ios-video-v2-export.zip")
+            try? FileManager.default.removeItem(at: outPhotoZip)
+            try? FileManager.default.removeItem(at: outVideoZip)
+            try FileManager.default.copyItem(at: photoZipURL, to: outPhotoZip)
+            try FileManager.default.copyItem(at: videoZipURL, to: outVideoZip)
+        }
+    }
+
+    private func extractStoredEntry(named targetName: String, from archive: Data) throws -> Data {
+        func u16(_ at: Int) -> Int { Int(archive[at]) | (Int(archive[at + 1]) << 8) }
+        func u32(_ at: Int) -> Int {
+            Int(archive[at]) | (Int(archive[at + 1]) << 8) | (Int(archive[at + 2]) << 16) | (Int(archive[at + 3]) << 24)
+        }
+        var offset = 0
+        while offset + 30 <= archive.count, u32(offset) == 0x04034b50 {
+            let size = u32(offset + 18)
+            let nameLen = u16(offset + 26)
+            let extraLen = u16(offset + 28)
+            let nameStart = offset + 30
+            let name = try XCTUnwrap(String(data: archive[nameStart..<(nameStart + nameLen)], encoding: .utf8))
+            let bodyStart = nameStart + nameLen + extraLen
+            if name == targetName {
+                return Data(archive[bodyStart..<(bodyStart + size)])
+            }
+            offset = bodyStart + size
+        }
+        throw NSError(domain: "Wave2Tests", code: 404)
+    }
+
+    // MARK: - 6. Remote Auto-Switch to Camera Tab
 
     @MainActor
     func testRemoteStartAndPhotoAutoSwitchToCameraTabWhenForegroundedOnOtherTab() async {

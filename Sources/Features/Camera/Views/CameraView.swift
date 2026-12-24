@@ -352,9 +352,15 @@ struct CameraView: View {
 
                 Button(action: { viewModel.toggleFlash() }) {
                     Image(systemName: viewModel.isFlashOn ? "bolt.fill" : "bolt.slash")
-                        .font(.title2)
+                        .font(.title3.weight(.semibold))
                         .foregroundStyle(viewModel.isFlashOn ? .yellow : .white)
-                        .frame(width: 50, height: 50)
+                        .frame(width: 48, height: 48)
+                        .background(.black.opacity(0.56), in: Circle())
+                        .overlay {
+                            Circle()
+                                .stroke(.white.opacity(0.18), lineWidth: 1)
+                        }
+                        .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
                 }
                 .accessibilityLabel(ProvikaStrings.Localizable.Camera.Flash.Accessibility.label)
                 .accessibilityHint(ProvikaStrings.Localizable.Camera.Flash.Accessibility.hint)
@@ -372,14 +378,23 @@ struct CameraView: View {
 
     private var bookmarkButton: some View {
         Button(action: { viewModel.addManualBookmark() }) {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 Image(systemName: "bookmark.circle.fill")
-                    .font(.title)
+                    .font(.title2)
                 Text(ProvikaStrings.Localizable.Camera.Bookmark.label)
-                    .font(.caption2)
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(1)
             }
             .foregroundStyle(.orange)
-            .frame(minWidth: 64, minHeight: 50)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minWidth: 68, minHeight: 50)
+            .background(.black.opacity(0.56), in: Capsule())
+            .overlay {
+                Capsule()
+                    .stroke(.white.opacity(0.18), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
         }
         .accessibilityLabel(ProvikaStrings.Localizable.Camera.Bookmark.label)
         .accessibilityValue(
@@ -394,18 +409,28 @@ struct CameraView: View {
 
     private var photoEvidenceButton: some View {
         Button(action: { viewModel.capturePhotoEvidence() }) {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 if viewModel.photoEvidenceCoordinator?.state == .capturing {
                     ProgressView()
+                        .tint(.white)
                 } else {
                     Image(systemName: "camera.circle.fill")
-                        .font(.title)
+                        .font(.title2)
                 }
                 Text(photoEvidenceFeedbackText)
-                    .font(.caption2)
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(1)
             }
             .foregroundStyle(.white)
-            .frame(minWidth: 74, minHeight: 50)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .frame(minWidth: 76, minHeight: 50)
+            .background(.black.opacity(0.56), in: Capsule())
+            .overlay {
+                Capsule()
+                    .stroke(.white.opacity(0.18), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
         }
         .disabled(viewModel.photoEvidenceCoordinator?.state == .capturing)
         .accessibilityLabel(ProvikaStrings.Localizable.Camera.PhotoEvidence.Accessibility.label)

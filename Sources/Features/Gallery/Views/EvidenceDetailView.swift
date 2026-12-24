@@ -454,8 +454,28 @@ struct EvidenceDetailView: View {
         if ScreenshotFixtures.isEnabled {
             resolvedHash = record.contentHash ?? ""
             resolvedDuration = record.duration
+            resolvedPixelDimensions = "1920 × 1080"
             resolvedLatitude = record.startLatitude
             resolvedLongitude = record.startLongitude
+            assistMetadata = EvidenceAssistMetadata(
+                packageKey: record.id,
+                plateCandidates: [
+                    .init(
+                        text: "12가 3456",
+                        normalizedText: "12가3456",
+                        confidence: 0.94,
+                        sharpnessScore: 340,
+                        observedOffsetSeconds: 18.0
+                    )
+                ],
+                bookmarks: [
+                    .init(
+                        offsetSeconds: 18.0,
+                        kind: .manual,
+                        label: ProvikaStrings.Localizable.Camera.Bookmark.label
+                    )
+                ]
+            )
             signatureValid = true
             return
         }

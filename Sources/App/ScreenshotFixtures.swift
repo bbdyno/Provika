@@ -53,7 +53,7 @@ enum ScreenshotFixtures {
     }()
 
     static var primaryRecording: Recording { recordings[0] }
-    static var cameraPreviewData: Data? { roadThumbnail(scene: .city) }
+    static var cameraPreviewData: Data? { portraitRoadPreview() }
 
     static let evidenceRecords: [EvidenceRecord] = {
         recordings.map { rec in
@@ -193,6 +193,67 @@ enum ScreenshotFixtures {
                     .strokeWidth: -2
                 ]
             )
+        }
+    }
+
+    private static func portraitRoadPreview() -> Data? {
+        let size = CGSize(width: 720, height: 1280)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.pngData { context in
+            let cg = context.cgContext
+            let skyColors = [
+                UIColor(red: 0.20, green: 0.54, blue: 0.86, alpha: 1).cgColor,
+                UIColor(red: 0.72, green: 0.87, blue: 0.97, alpha: 1).cgColor
+            ]
+            let sky = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: skyColors as CFArray,
+                locations: [0, 1]
+            )!
+            cg.drawLinearGradient(sky, start: .zero, end: CGPoint(x: 0, y: 640), options: [])
+
+            UIColor(red: 0.40, green: 0.46, blue: 0.52, alpha: 1).setFill()
+            for index in 0..<10 {
+                let width = CGFloat(56 + (index % 3) * 18)
+                let height = CGFloat(130 + (index * 47) % 190)
+                UIBezierPath(
+                    rect: CGRect(
+                        x: CGFloat(index) * 74 - 10,
+                        y: 620 - height,
+                        width: width,
+                        height: height
+                    )
+                ).fill()
+            }
+
+            UIColor(red: 0.14, green: 0.15, blue: 0.17, alpha: 1).setFill()
+            let road = UIBezierPath()
+            road.move(to: CGPoint(x: 230, y: 600))
+            road.addLine(to: CGPoint(x: 490, y: 600))
+            road.addLine(to: CGPoint(x: 720, y: 1280))
+            road.addLine(to: CGPoint(x: 0, y: 1280))
+            road.close()
+            road.fill()
+
+            UIColor(white: 0.95, alpha: 0.88).setFill()
+            for lane in [-1, 1] {
+                for segment in 0..<5 {
+                    let nearY = CGFloat(650 + segment * 118)
+                    let farY = nearY + CGFloat(46 + segment * 8)
+                    let centerX = CGFloat(360 + lane * (32 + segment * 26))
+                    let stripe = UIBezierPath()
+                    stripe.move(to: CGPoint(x: centerX - 4, y: nearY))
+                    stripe.addLine(to: CGPoint(x: centerX + 4, y: nearY))
+                    stripe.addLine(to: CGPoint(x: centerX + 8, y: farY))
+                    stripe.addLine(to: CGPoint(x: centerX - 8, y: farY))
+                    stripe.close()
+                    stripe.fill()
+                }
+            }
+
+            drawCar(in: CGRect(x: 315, y: 660, width: 92, height: 62), color: .systemRed, isNight: false)
+            drawCar(in: CGRect(x: 468, y: 785, width: 132, height: 86), color: .systemBlue, isNight: false)
+            drawCar(in: CGRect(x: 118, y: 815, width: 140, height: 90), color: .white, isNight: false)
         }
     }
 

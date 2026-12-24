@@ -171,8 +171,10 @@ enum EvidenceAssistMediaProcessor {
 
         if let packageKey, !packageKey.isEmpty {
             let cachedURL = EvidenceAssistStore.highlightVideoURL(forKey: packageKey)
-            try? FileManager.default.removeItem(at: cachedURL)
-            try? FileManager.default.copyItem(at: destinationURL, to: cachedURL)
+            if cachedURL.standardizedFileURL != destinationURL.standardizedFileURL {
+                try? FileManager.default.removeItem(at: cachedURL)
+                try? FileManager.default.copyItem(at: destinationURL, to: cachedURL)
+            }
             FileStorage.applyBackupExclusion(to: cachedURL)
             _ = try? EvidenceAssistStore.recordHighlightClip(
                 fileName: cachedURL.lastPathComponent,

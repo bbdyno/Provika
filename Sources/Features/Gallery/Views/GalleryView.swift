@@ -69,6 +69,7 @@ struct GalleryView: View {
             .navigationTitle(ProvikaStrings.Localizable.Gallery.title)
             .searchable(
                 text: $searchText,
+                placement: .navigationBarDrawer(displayMode: .always),
                 prompt: Text(ProvikaStrings.Localizable.Gallery.Search.placeholder)
             )
             .onAppear {
