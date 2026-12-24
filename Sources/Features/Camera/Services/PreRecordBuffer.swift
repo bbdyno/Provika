@@ -14,6 +14,12 @@ import os
 /// 실시간 `VTCompressionSession` 인코딩으로 선녹화 버퍼를 압축 `CMSampleBuffer` 링 버퍼에 보관한다.
 /// 비압축 `32BGRA` 픽셀 버퍼(~7.5GB) 대신 압축 비트스트림만 보유해 메모리를 ~99% 절감하며,
 /// 1초 간격 IDR 키프레임 경계로만 트리밍하여 플러시 시 항상 키프레임부터 무결하게 시작한다.
+///
+/// 락 계층 불변식 (실기기 AppleAVE 하드웨어 인코더 데드락 방지):
+/// - `encoderLock` → `sampleLock` 단방향 순서만 허용한다.
+/// - 실기기 `VTCompressionSession` 콜백(`handleCompressedSample`)은 VideoToolbox 내부 XPC 큐(별도 스레드)에서
+///   호출되므로, `VTCompressionSession*` API(`Create`, `SetProperty`, `EncodeFrame`, `CompleteFrames`, `Invalidate`)를
+///   호출하는 동안에는 절대 `sampleLock`을 쥐지 않는다. 콜백은 말단 리프 락인 `sampleLock`만 짧게 획득한다.
 final class PreRecordBuffer {
     struct EncodedVideoSample {
         let sampleBuffer: CMSampleBuffer
@@ -35,7 +41,10 @@ final class PreRecordBuffer {
         case liveDirect = 1
     }
 
-    private let lock = NSRecursiveLock()
+    // encoderLock: compressionSession 생성·인코딩·플러시·해제 직렬화
+    private let encoderLock = NSLock()
+    // sampleLock: 말단 리프 락 — 메모리 버퍼/설정 상태만 보호하며 외부 호출이나 VT API 호출 중 절대 보유하지 않는다.
+    private let sampleLock = NSLock()
     private let logger = Logger(subsystem: "com.bbdyno.app.provika", category: "PreRecord")
 
     private var videoSamples: [EncodedVideoSample] = []
@@ -56,23 +65,23 @@ final class PreRecordBuffer {
     var onBufferedSecondsChanged: ((Int) -> Void)?
 
     var isEnabled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
         return bufferDuration > 0
     }
 
     /// 설정된 목표 버퍼 시간(초). 기존 호출부 호환용.
     var targetBufferSeconds: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
         return max(0, Int(bufferDuration))
     }
 
     /// 현재 실제로 링 버퍼에 확보된 선녹화 시간(0 ~ `Int(bufferDuration)` 초).
     var currentBufferedSeconds: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return computeBufferedSecondsLocked()
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
+        return computeBufferedSecondsSampleLocked()
     }
 
     var currentBufferSeconds: Int {
@@ -81,20 +90,20 @@ final class PreRecordBuffer {
 
     /// 현재 보유한 압축 비트스트림 총 바이트 수(메모리 검증·진단용).
     var bufferedVideoByteCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
         return videoSamples.reduce(0) { $0 + $1.byteCount }
     }
 
     var bufferedVideoFrameCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
         return videoSamples.count
     }
 
     var currentOrientation: CGImagePropertyOrientation {
-        lock.lock()
-        defer { lock.unlock() }
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
         return activeOrientation
     }
 
@@ -105,27 +114,40 @@ final class PreRecordBuffer {
     }
 
     deinit {
-        invalidateSessionLocked()
+        if let session = compressionSession {
+            VTCompressionSessionInvalidate(session)
+            compressionSession = nil
+        }
     }
 
     func updateDuration(_ duration: TimeInterval) {
         var changedSeconds: Int?
-        lock.lock()
+        var shouldInvalidate = false
+
+        encoderLock.lock()
+        sampleLock.lock()
         bufferDuration = max(0, duration)
         if bufferDuration <= 0 {
             videoSamples.removeAll()
             audioBuffers.removeAll()
-            invalidateSessionLocked()
+            lastKeyframePTS = .invalid
+            pendingLiveEncodedSample = nil
+            shouldInvalidate = true
         } else {
-            trimToWindowLocked()
-            trimAudioToWindowLocked()
+            trimToWindowSampleLocked()
+            trimAudioToWindowSampleLocked()
         }
-        let nowSeconds = computeBufferedSecondsLocked()
+        let nowSeconds = computeBufferedSecondsSampleLocked()
         if nowSeconds != lastNotifiedSeconds {
             lastNotifiedSeconds = nowSeconds
             changedSeconds = nowSeconds
         }
-        lock.unlock()
+        sampleLock.unlock()
+
+        if shouldInvalidate {
+            invalidateSessionEncoderLocked()
+        }
+        encoderLock.unlock()
 
         if let changedSeconds {
             onBufferedSecondsChanged?(changedSeconds)
@@ -134,24 +156,33 @@ final class PreRecordBuffer {
 
     func updateConfiguration(codec: AVVideoCodecType, frameRate: Int) {
         var changedSeconds: Int?
-        lock.lock()
+        var codecChanged = false
         let normalizedFPS = max(1, frameRate)
-        let codecChanged = (preferredCodec != codec)
+
+        encoderLock.lock()
+        sampleLock.lock()
+        codecChanged = (preferredCodec != codec)
         preferredCodec = codec
         expectedFrameRate = normalizedFPS
         if codecChanged {
             videoSamples.removeAll()
             audioBuffers.removeAll()
-            invalidateSessionLocked()
+            lastKeyframePTS = .invalid
+            pendingLiveEncodedSample = nil
             if lastNotifiedSeconds != 0 {
                 lastNotifiedSeconds = 0
                 changedSeconds = 0
             }
+        }
+        sampleLock.unlock()
+
+        if codecChanged {
+            invalidateSessionEncoderLocked()
         } else if let session = compressionSession {
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: normalizedFPS as CFNumber)
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: normalizedFPS as CFNumber)
         }
-        lock.unlock()
+        encoderLock.unlock()
 
         if let changedSeconds {
             onBufferedSecondsChanged?(changedSeconds)
@@ -161,18 +192,28 @@ final class PreRecordBuffer {
     /// 녹화 전 선녹화 상태에서 기기 방향이 바뀌면 새 해상도로 압축 세션을 즉시 재설정한다.
     func updateOrientationIfIdle(_ orientation: CGImagePropertyOrientation) {
         var changedSeconds: Int?
-        lock.lock()
+        var didChange = false
+
+        encoderLock.lock()
+        sampleLock.lock()
         if activeOrientation != orientation {
             activeOrientation = orientation
             videoSamples.removeAll()
             audioBuffers.removeAll()
-            invalidateSessionLocked()
+            lastKeyframePTS = .invalid
+            pendingLiveEncodedSample = nil
+            didChange = true
             if lastNotifiedSeconds != 0 {
                 lastNotifiedSeconds = 0
                 changedSeconds = 0
             }
         }
-        lock.unlock()
+        sampleLock.unlock()
+
+        if didChange {
+            invalidateSessionEncoderLocked()
+        }
+        encoderLock.unlock()
 
         if let changedSeconds {
             onBufferedSecondsChanged?(changedSeconds)
@@ -184,44 +225,72 @@ final class PreRecordBuffer {
         renderedBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation = .up
     ) {
-        var changedSeconds: Int?
-        lock.lock()
-        guard bufferDuration > 0, time.isValid, time.isNumeric else {
-            lock.unlock()
-            return
-        }
+        guard time.isValid, time.isNumeric else { return }
 
+        var changedSeconds: Int?
         let width = Int32(CVPixelBufferGetWidth(renderedBuffer))
         let height = Int32(CVPixelBufferGetHeight(renderedBuffer))
 
-        if orientation != activeOrientation
-            || compressionSession == nil
-            || width != sessionWidth
-            || height != sessionHeight
-            || preferredCodec != sessionCodec {
+        encoderLock.lock()
+
+        sampleLock.lock()
+        let enabled = bufferDuration > 0
+        let targetCodec = preferredCodec
+        let targetFPS = expectedFrameRate
+        let orientationChanged = (orientation != activeOrientation)
+        if !enabled {
+            sampleLock.unlock()
+            encoderLock.unlock()
+            return
+        }
+        if orientationChanged {
             activeOrientation = orientation
             videoSamples.removeAll()
             audioBuffers.removeAll()
-            invalidateSessionLocked()
-            guard createCompressionSessionLocked(width: width, height: height, codec: preferredCodec) else {
-                lock.unlock()
+            lastKeyframePTS = .invalid
+        }
+        sampleLock.unlock()
+
+        if orientationChanged
+            || compressionSession == nil
+            || width != sessionWidth
+            || height != sessionHeight
+            || targetCodec != sessionCodec {
+            sampleLock.lock()
+            videoSamples.removeAll()
+            audioBuffers.removeAll()
+            lastKeyframePTS = .invalid
+            sampleLock.unlock()
+
+            invalidateSessionEncoderLocked()
+            guard createCompressionSessionEncoderLocked(
+                width: width,
+                height: height,
+                codec: targetCodec,
+                fps: targetFPS
+            ) else {
+                encoderLock.unlock()
                 return
             }
         }
 
-        _ = encodeFrameLocked(
+        _ = encodeFrameEncoderLocked(
             pixelBuffer: renderedBuffer,
             presentationTime: time,
             target: .ringBuffer,
+            expectedFPS: targetFPS,
             completeImmediately: true
         )
 
-        let nowSeconds = computeBufferedSecondsLocked()
+        sampleLock.lock()
+        let nowSeconds = computeBufferedSecondsSampleLocked()
         if nowSeconds != lastNotifiedSeconds {
             lastNotifiedSeconds = nowSeconds
             changedSeconds = nowSeconds
         }
-        lock.unlock()
+        sampleLock.unlock()
+
+        encoderLock.unlock()
 
         if let changedSeconds {
             onBufferedSecondsChanged?(changedSeconds)
@@ -234,58 +303,81 @@ final class PreRecordBuffer {
         renderedBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation
     ) -> CMSampleBuffer? {
-        lock.lock()
-        defer { lock.unlock() }
         guard time.isValid, time.isNumeric else { return nil }
 
         let width = Int32(CVPixelBufferGetWidth(renderedBuffer))
         let height = Int32(CVPixelBufferGetHeight(renderedBuffer))
 
+        encoderLock.lock()
+        defer { encoderLock.unlock() }
+
+        sampleLock.lock()
+        let targetCodec = preferredCodec
+        let targetFPS = expectedFrameRate
+        let orientationChanged = (orientation != activeOrientation)
+        if orientationChanged {
+            activeOrientation = orientation
+            lastKeyframePTS = .invalid
+        }
+        pendingLiveEncodedSample = nil
+        sampleLock.unlock()
+
         if compressionSession == nil
             || width != sessionWidth
             || height != sessionHeight
-            || orientation != activeOrientation {
-            activeOrientation = orientation
-            invalidateSessionLocked()
-            guard createCompressionSessionLocked(width: width, height: height, codec: preferredCodec) else {
+            || orientationChanged {
+            invalidateSessionEncoderLocked()
+            guard createCompressionSessionEncoderLocked(
+                width: width,
+                height: height,
+                codec: targetCodec,
+                fps: targetFPS
+            ) else {
                 return nil
             }
         }
 
-        pendingLiveEncodedSample = nil
-        _ = encodeFrameLocked(
+        _ = encodeFrameEncoderLocked(
             pixelBuffer: renderedBuffer,
             presentationTime: time,
             target: .liveDirect,
+            expectedFPS: targetFPS,
             completeImmediately: true
         )
+
+        sampleLock.lock()
         let encoded = pendingLiveEncodedSample
         pendingLiveEncodedSample = nil
+        sampleLock.unlock()
         return encoded
     }
 
     func appendAudio(sampleBuffer: CMSampleBuffer) {
-        lock.lock()
-        defer { lock.unlock() }
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
         guard bufferDuration > 0 else { return }
         audioBuffers.append(sampleBuffer)
-        trimAudioToWindowLocked()
+        trimAudioToWindowSampleLocked()
     }
 
     func flush() -> FlushedSegment {
         var changedSeconds: Int?
-        lock.lock()
+
+        encoderLock.lock()
         if let session = compressionSession {
+            // sampleLock을 쥐지 않은 상태에서 완료 대기하므로 별도 스레드 XPC 콜백이 절대 블록되지 않는다.
             VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
         }
-        trimLeadingNonKeyframesLocked()
-        trimAudioToWindowLocked()
+        let dims = CMVideoDimensions(width: sessionWidth, height: sessionHeight)
+
+        sampleLock.lock()
+        trimLeadingNonKeyframesSampleLocked()
+        trimAudioToWindowSampleLocked()
 
         let video = videoSamples.map(\.sampleBuffer)
         let audio = audioBuffers
         let formatDesc = video.first.flatMap { CMSampleBufferGetFormatDescription($0) }
         let orientation = activeOrientation
-        let dims = CMVideoDimensions(width: sessionWidth, height: sessionHeight)
 
         videoSamples.removeAll()
         audioBuffers.removeAll()
@@ -295,7 +387,8 @@ final class PreRecordBuffer {
         }
         let videoCount = video.count
         let audioCount = audio.count
-        lock.unlock()
+        sampleLock.unlock()
+        encoderLock.unlock()
 
         logger.info("선녹화 압축 버퍼 플러시: 비디오 \(videoCount)프레임, 오디오 \(audioCount)프레임")
         if let changedSeconds {
@@ -312,17 +405,25 @@ final class PreRecordBuffer {
 
     func clear(invalidateEncoder: Bool = false) {
         var changedSeconds: Int?
-        lock.lock()
+
+        encoderLock.lock()
+        if invalidateEncoder {
+            invalidateSessionEncoderLocked()
+        }
+
+        sampleLock.lock()
         videoSamples.removeAll()
         audioBuffers.removeAll()
         if invalidateEncoder {
-            invalidateSessionLocked()
+            lastKeyframePTS = .invalid
+            pendingLiveEncodedSample = nil
         }
         if lastNotifiedSeconds != 0 {
             lastNotifiedSeconds = 0
             changedSeconds = 0
         }
-        lock.unlock()
+        sampleLock.unlock()
+        encoderLock.unlock()
 
         if let changedSeconds {
             onBufferedSecondsChanged?(changedSeconds)
@@ -338,12 +439,13 @@ final class PreRecordBuffer {
         return !notSync
     }
 
-    // MARK: - Private (Lock Held)
+    // MARK: - Private (encoderLock held, sampleLock NOT held)
 
-    private func createCompressionSessionLocked(
+    private func createCompressionSessionEncoderLocked(
         width: Int32,
         height: Int32,
-        codec: AVVideoCodecType
+        codec: AVVideoCodecType,
+        fps: Int
     ) -> Bool {
         guard width > 0, height > 0 else { return false }
 
@@ -386,15 +488,15 @@ final class PreRecordBuffer {
             return false
         }
 
-        let fps = max(1, expectedFrameRate)
+        let normalizedFPS = max(1, fps)
         let pixelCount = Int(width) * Int(height)
-        let bitsPerPixel = fps > 30 ? 5 : 4
+        let bitsPerPixel = normalizedFPS > 30 ? 5 : 4
         let targetBitrate = min(max(pixelCount * bitsPerPixel, 2_000_000), 28_000_000)
 
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: fps as CFNumber)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: normalizedFPS as CFNumber)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: normalizedFPS as CFNumber)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 1.0 as CFNumber)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: targetBitrate as CFNumber)
         VTCompressionSessionPrepareToEncodeFrames(session)
@@ -403,18 +505,23 @@ final class PreRecordBuffer {
         sessionWidth = width
         sessionHeight = height
         sessionCodec = resolvedCodec
+
+        sampleLock.lock()
         lastKeyframePTS = .invalid
+        sampleLock.unlock()
         return true
     }
 
-    private func encodeFrameLocked(
+    private func encodeFrameEncoderLocked(
         pixelBuffer: CVPixelBuffer,
         presentationTime: CMTime,
         target: EncodeTarget,
+        expectedFPS: Int,
         completeImmediately: Bool
     ) -> Bool {
         guard let session = compressionSession else { return false }
 
+        sampleLock.lock()
         let shouldForceKeyframe: Bool = {
             if !lastKeyframePTS.isValid || (target == .ringBuffer && videoSamples.isEmpty) {
                 return true
@@ -422,14 +529,17 @@ final class PreRecordBuffer {
             let elapsed = CMTimeGetSeconds(presentationTime) - CMTimeGetSeconds(lastKeyframePTS)
             return elapsed >= 0.98 || elapsed < 0
         }()
+        if shouldForceKeyframe {
+            lastKeyframePTS = presentationTime
+        }
+        sampleLock.unlock()
 
         var frameProperties: CFDictionary?
         if shouldForceKeyframe {
             frameProperties = [kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary
-            lastKeyframePTS = presentationTime
         }
 
-        let frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, expectedFrameRate)))
+        let frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, expectedFPS)))
         let targetPtr = UnsafeMutableRawPointer(bitPattern: target.rawValue + 1)
         var infoFlags = VTEncodeInfoFlags()
 
@@ -454,10 +564,23 @@ final class PreRecordBuffer {
         return true
     }
 
+    private func invalidateSessionEncoderLocked() {
+        if let session = compressionSession {
+            // VTCompressionSessionInvalidate 역시 내부 콜백을 비울 수 있으므로 sampleLock 미보유 상태에서 호출한다.
+            VTCompressionSessionInvalidate(session)
+            compressionSession = nil
+        }
+        sessionWidth = 0
+        sessionHeight = 0
+    }
+
+    // MARK: - Private (sampleLock ONLY — Leaf Lock)
+
     private func handleCompressedSample(_ sampleBuffer: CMSampleBuffer, target: EncodeTarget) {
-        lock.lock()
-        defer { lock.unlock() }
         guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
+
+        sampleLock.lock()
+        defer { sampleLock.unlock() }
 
         switch target {
         case .liveDirect:
@@ -479,11 +602,11 @@ final class PreRecordBuffer {
                 isKeyframe: keyframe,
                 byteCount: max(0, byteLength)
             ))
-            trimToWindowLocked()
+            trimToWindowSampleLocked()
         }
     }
 
-    private func trimLeadingNonKeyframesLocked() {
+    private func trimLeadingNonKeyframesSampleLocked() {
         if let firstKeyframeIndex = videoSamples.firstIndex(where: \.isKeyframe) {
             if firstKeyframeIndex > 0 {
                 videoSamples.removeFirst(firstKeyframeIndex)
@@ -493,13 +616,11 @@ final class PreRecordBuffer {
         }
     }
 
-    private func trimToWindowLocked() {
-        trimLeadingNonKeyframesLocked()
+    private func trimToWindowSampleLocked() {
+        trimLeadingNonKeyframesSampleLocked()
         guard let newest = videoSamples.last else { return }
         let newestSeconds = CMTimeGetSeconds(newest.presentationTime)
 
-        // 다음 키프레임 이후의 구간만으로도 목표 bufferDuration 이상을 확보할 수 있을 때만
-        // 이전 GOP 전체를 잘라내어 항상 IDR 키프레임 경계에서 시작하게 유지한다.
         while let nextKeyframeIndex = videoSamples.dropFirst().firstIndex(where: \.isKeyframe) {
             let nextKeyframeSeconds = CMTimeGetSeconds(videoSamples[nextKeyframeIndex].presentationTime)
             if newestSeconds - nextKeyframeSeconds >= bufferDuration {
@@ -510,9 +631,8 @@ final class PreRecordBuffer {
         }
     }
 
-    private func trimAudioToWindowLocked() {
+    private func trimAudioToWindowSampleLocked() {
         guard let videoStart = videoSamples.first else {
-            // 첫 비디오 키프레임 전이라도 최근 bufferDuration 이내 오디오만 제한적으로 유지한다.
             if let newestAudio = audioBuffers.last {
                 let newestSec = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(newestAudio))
                 audioBuffers.removeAll {
@@ -528,7 +648,7 @@ final class PreRecordBuffer {
         }
     }
 
-    private func computeBufferedSecondsLocked() -> Int {
+    private func computeBufferedSecondsSampleLocked() -> Int {
         guard bufferDuration > 0,
               let oldest = videoSamples.first,
               let newest = videoSamples.last else {
@@ -538,17 +658,6 @@ final class PreRecordBuffer {
         let span = max(0, CMTimeGetSeconds(newest.presentationTime) - CMTimeGetSeconds(oldest.presentationTime) + frameStep)
         let clamped = min(bufferDuration, span)
         return max(0, min(Int(bufferDuration), Int(clamped.rounded(.down))))
-    }
-
-    private func invalidateSessionLocked() {
-        if let session = compressionSession {
-            VTCompressionSessionInvalidate(session)
-            compressionSession = nil
-        }
-        sessionWidth = 0
-        sessionHeight = 0
-        lastKeyframePTS = .invalid
-        pendingLiveEncodedSample = nil
     }
 
     private static let compressionOutputCallback: VTCompressionOutputCallback = {

@@ -195,6 +195,8 @@ final class AutoSentinelService {
     private var visualMotionEvaluator = VisualMotionEvaluator()
     private var sessionPlateCandidates: [EvidenceAssistMetadata.PlateCandidate] = []
     private var isMonitoringSensors = false
+    private var isMonitoringActiveState = false
+    private var motionWarmupUntilUptime: TimeInterval = 0
 
     init() {
         thermalObserver = NotificationCenter.default.addObserver(
@@ -223,6 +225,15 @@ final class AutoSentinelService {
         self.autoPlateDetectionEnabled = autoPlateDetection
         self.autoViolationRecordingEnabled = autoViolationRecording
         self.impactSensitivity = impactSensitivity
+        if isMonitoringActive != self.isMonitoringActiveState {
+            self.isMonitoringActiveState = isMonitoringActive
+            self.visualMotionEvaluator.reset()
+            self.lastFrameSampleTime = 0
+            if isMonitoringActive {
+                // 탭 복귀·세션 시작 직후 1.8초 동안 AE/AWB 자동 노출 수렴에 의한 모션 오탐을 방지한다.
+                self.motionWarmupUntilUptime = ProcessInfo.processInfo.systemUptime + 1.8
+            }
+        }
         let shouldRunMotion = autoViolationRecording && isMonitoringActive
         stateLock.unlock()
 
@@ -286,6 +297,7 @@ final class AutoSentinelService {
             }
 
             if sentinelOn && !isRecording,
+               ProcessInfo.processInfo.systemUptime >= self.motionWarmupUntilUptime,
                let grid = VisualMotionEvaluator.extractLumaGrid(from: pixelBuffer) {
                 var triggeredMotion = false
                 self.stateLock.lock()

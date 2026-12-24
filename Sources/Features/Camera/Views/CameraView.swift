@@ -74,6 +74,9 @@ struct CameraView: View {
             RemoteCaptureControl.shared.update(snapshot)
         }
         .onDisappear {
+            if !isActiveTab {
+                viewModel.onDisappear()
+            }
             UIApplication.shared.isIdleTimerDisabled = false
             RemoteCaptureControl.shared.update(.unavailable)
         }

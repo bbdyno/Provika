@@ -48,6 +48,7 @@ final class CameraViewModel {
     private var locationManager: LocationManager?
     private var modelContext: ModelContext?
     private var isConfigured = false
+    private var isTabSessionActive = false
     private var isCameraScreenActive = false
     private var lastUserInteractionAt = Date()
     private var pendingBookmarks: [EvidenceAssistMetadata.Bookmark] = []
@@ -360,7 +361,9 @@ final class CameraViewModel {
 
     func toggleFlash() {
         registerUserInteraction()
-        isFlashOn = captureService.toggleFlash()
+        captureService.toggleFlash { [weak self] isOn in
+            self?.isFlashOn = isOn
+        }
     }
 
     func onAppear() {
@@ -374,6 +377,13 @@ final class CameraViewModel {
             updateScreenIdleTimerPolicy()
             return
         }
+
+        // SwiftUI TabView에서 .onAppear와 .onChange(of: isActiveTab)이 동시에 호출될 때 중복 세션 재시작을 막는다.
+        guard !isTabSessionActive else {
+            reloadDashcamSettings()
+            return
+        }
+        isTabSessionActive = true
         checkCameraPermission()
         reloadDashcamSettings()
     }
@@ -381,6 +391,7 @@ final class CameraViewModel {
     func onDisappear() {
         isCameraScreenActive = false
         isOledDimmed = false
+        isFlashOn = false
         autoStopRecordingTask?.cancel()
         autoStopRecordingTask = nil
         stopDashcamMonitorTimer()
@@ -395,6 +406,8 @@ final class CameraViewModel {
             isMonitoringActive: false
         )
         UIApplication.shared.isIdleTimerDisabled = false
+        guard isTabSessionActive else { return }
+        isTabSessionActive = false
         captureService.stopSession()
     }
 
@@ -423,8 +436,7 @@ final class CameraViewModel {
     }
 
     private func setupCamera() {
-        captureService.configureSession()
-        captureService.startSession()
+        captureService.startSessionRefreshingConfiguration()
         reloadDashcamSettings()
     }
 

@@ -180,8 +180,12 @@ final class SettingsViewModel {
     private let logger = Logger(subsystem: "com.bbdyno.app.provika", category: "Settings")
 
     func refreshStorageUsed() {
-        let total = FileStorage.totalStorageUsed()
-        storageUsedBytes = total
+        Task.detached(priority: .utility) { [weak self] in
+            let total = FileStorage.totalStorageUsed()
+            await MainActor.run {
+                self?.storageUsedBytes = total
+            }
+        }
     }
 
     func loadPublicKey() {

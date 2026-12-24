@@ -186,13 +186,22 @@ final class CaptureService: NSObject {
     func stopSession() {
         sessionQueue.async { [weak self] in
             guard let self else { return }
-            wantsSessionRunning = false
-            if session.isRunning {
-                session.stopRunning()
+            self.wantsSessionRunning = false
+            if self.session.isRunning {
+                self.session.stopRunning()
             }
-            deactivateAudioSessionOnStopIfAppropriate()
-            publishSessionRunningState()
-            logger.info("캡처 세션 중지")
+            if !self.isRecording {
+                // 오디오 세션을 비활성화하기 전에 AVCaptureDeviceInput(audio)을 먼저 분리해
+                // 다음 탭 복귀 시 CoreAudio 입력 유닛이 무효 상태로 남지 않게 한다.
+                self.detachAudioInputIfAttached()
+                self.preRecordBuffer.clear(invalidateEncoder: true)
+                self.writerQueue.async { [weak self] in
+                    self?.overlayRenderer.invalidateCaches()
+                }
+            }
+            self.deactivateAudioSessionOnStopIfAppropriate()
+            self.publishSessionRunningState()
+            self.logger.info("캡처 세션 중지")
         }
     }
 
@@ -447,19 +456,68 @@ final class CaptureService: NSObject {
         }
     }
 
-    func setZoom(_ factor: CGFloat) {
-        guard let device = videoDeviceInput?.device else { return }
-        let clamped = min(max(factor, minZoomFactor), maxZoomFactor)
+    func startSessionRefreshingConfiguration() {
+        let deviceName = UIDevice.current.name
+        let deviceModel = UIDevice.current.model
+        let sysVersion = "iOS \(UIDevice.current.systemVersion)"
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
 
-        do {
-            try device.lockForConfiguration()
-            device.ramp(toVideoZoomFactor: clamped, withRate: 8.0)
-            device.unlockForConfiguration()
-            DispatchQueue.main.async {
-                self.currentZoomFactor = clamped
+        cachedDeviceInfo = OverlayRenderer.DeviceInfo(model: deviceName, appVersion: appVersion)
+        cachedDeviceModelName = deviceModel
+        cachedSystemVersion = sysVersion
+
+        startObservingOrientationChangesIfNeeded()
+        refreshPreviewOrientationFromDevice()
+        startObservingSessionEventsIfNeeded()
+
+        let quality = SettingsViewModel.currentVideoQuality()
+        let codec = SettingsViewModel.currentVideoCodec()
+        let preRecordSeconds = SettingsViewModel.currentPreRecordDuration().rawValue
+        let visibility = SettingsViewModel.currentOverlayVisibility()
+        let detailBoost = SettingsViewModel.currentDetailBoost()
+
+        applyLiveSettings(
+            quality: quality,
+            detailBoost: detailBoost,
+            codec: codec,
+            preRecordSeconds: preRecordSeconds,
+            visibility: visibility
+        )
+
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.wantsSessionRunning = true
+            if !self.isConfigured {
+                self.setupSession()
+            } else {
+                if (self.configuredQuality != quality || self.configuredDetailBoost != detailBoost),
+                   !self.isRecording {
+                    self.applyVideoQualityOnSessionQueue(quality, detailBoost: detailBoost)
+                }
+                self.syncAudioInputOnSessionQueue(forRecording: self.isRecording)
             }
-        } catch {
-            logger.error("줌 설정 실패: \(error.localizedDescription)")
+            if !self.session.isRunning {
+                self.session.startRunning()
+                self.logger.info("캡처 세션 시작")
+            }
+            self.publishSessionRunningState()
+        }
+    }
+
+    func setZoom(_ factor: CGFloat) {
+        let clamped = min(max(factor, minZoomFactor), maxZoomFactor)
+        DispatchQueue.main.async {
+            self.currentZoomFactor = clamped
+        }
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.videoDeviceInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                device.ramp(toVideoZoomFactor: clamped, withRate: 8.0)
+                device.unlockForConfiguration()
+            } catch {
+                self.logger.error("줌 설정 실패: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -468,43 +526,50 @@ final class CaptureService: NSObject {
     }
 
     func focusAndExpose(at point: CGPoint) {
-        guard let device = videoDeviceInput?.device else { return }
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.videoDeviceInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                self.manualFocusOverrideActive = true
 
-        do {
-            try device.lockForConfiguration()
-            manualFocusOverrideActive = true
+                if device.isFocusPointOfInterestSupported && device.isFocusModeSupported(.autoFocus) {
+                    device.focusPointOfInterest = point
+                    device.focusMode = .autoFocus
+                }
 
-            if device.isFocusPointOfInterestSupported && device.isFocusModeSupported(.autoFocus) {
-                device.focusPointOfInterest = point
-                device.focusMode = .autoFocus
+                if device.isExposurePointOfInterestSupported && device.isExposureModeSupported(.autoExpose) {
+                    device.exposurePointOfInterest = point
+                    device.exposureMode = .autoExpose
+                }
+
+                device.unlockForConfiguration()
+
+                self.sessionQueue.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                    self?.manualFocusOverrideActive = false
+                    self?.resetFocusAndExposure(device: device)
+                }
+            } catch {
+                self.logger.error("포커스/노출 설정 실패: \(error.localizedDescription)")
             }
-
-            if device.isExposurePointOfInterestSupported && device.isExposureModeSupported(.autoExpose) {
-                device.exposurePointOfInterest = point
-                device.exposureMode = .autoExpose
-            }
-
-            device.unlockForConfiguration()
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                self?.manualFocusOverrideActive = false
-                self?.resetFocusAndExposure(device: device)
-            }
-        } catch {
-            logger.error("포커스/노출 설정 실패: \(error.localizedDescription)")
         }
     }
 
-    func toggleFlash() -> Bool {
-        guard let device = videoDeviceInput?.device, device.hasTorch else { return false }
-        do {
-            try device.lockForConfiguration()
-            device.torchMode = device.torchMode == .on ? .off : .on
-            device.unlockForConfiguration()
-            return device.torchMode == .on
-        } catch {
-            logger.error("플래시 토글 실패: \(error.localizedDescription)")
-            return false
+    func toggleFlash(completion: ((Bool) -> Void)? = nil) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.videoDeviceInput?.device, device.hasTorch else {
+                DispatchQueue.main.async { completion?(false) }
+                return
+            }
+            var isOn = false
+            do {
+                try device.lockForConfiguration()
+                device.torchMode = device.torchMode == .on ? .off : .on
+                isOn = (device.torchMode == .on)
+                device.unlockForConfiguration()
+            } catch {
+                self.logger.error("플래시 토글 실패: \(error.localizedDescription)")
+            }
+            DispatchQueue.main.async { completion?(isOn) }
         }
     }
 
@@ -556,14 +621,15 @@ final class CaptureService: NSObject {
     ) {
         let avCodec: AVVideoCodecType = (codec == .h264) ? .h264 : .hevc
         let fps = detailBoost ? 60 : quality.targetFrameRate
+        // sessionQueue에서 즉시 preRecordBuffer.isEnabled를 일관되게 읽도록 스레드 안전 메서드는 동기 반영한다.
+        preRecordBuffer.updateConfiguration(codec: avCodec, frameRate: fps)
+        preRecordBuffer.updateDuration(TimeInterval(preRecordSeconds))
         writerQueue.async { [weak self] in
             guard let self else { return }
             self.currentQuality = quality
             self.currentDetailBoost = detailBoost
             self.currentCodec = codec
             self.overlayVisibility = visibility
-            self.preRecordBuffer.updateConfiguration(codec: avCodec, frameRate: fps)
-            self.preRecordBuffer.updateDuration(TimeInterval(preRecordSeconds))
         }
     }
 

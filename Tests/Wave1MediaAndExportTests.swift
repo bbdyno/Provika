@@ -50,6 +50,106 @@ final class Wave1MediaAndExportTests: XCTestCase {
         XCTAssertEqual(buffer.currentBufferedSeconds, 0)
     }
 
+    func testPreRecordBufferDoesNotDeadlockAcrossConcurrentSessionStopAndTabSwitchCycles() throws {
+        // 실기기 AppleAVE 하드웨어 인코더 및 탭 왕복(appendVideo <-> clear(invalidateEncoder: true) <-> flush) 동시성 회귀 검증
+        let buffer = PreRecordBuffer(duration: 3.0, codec: .hevc, frameRate: 30)
+        let writerQ = DispatchQueue(label: "test.writer")
+        let sessionQ = DispatchQueue(label: "test.session")
+        let group = DispatchGroup()
+
+        for cycle in 0..<8 {
+            group.enter()
+            writerQ.async {
+                defer { group.leave() }
+                for frame in 0..<12 {
+                    if let pb = try? self.makePixelBuffer(width: 360, height: 640, lumaSeed: UInt8((cycle * 13 + frame) & 0xff)) {
+                        let pts = CMTime(value: CMTimeValue(cycle * 30 + frame), timescale: 30)
+                        buffer.appendVideo(time: pts, renderedBuffer: pb, orientation: .up)
+                    }
+                }
+            }
+
+            group.enter()
+            sessionQ.asyncAfter(deadline: .now() + .milliseconds(5)) {
+                defer { group.leave() }
+                if cycle.isMultiple(of: 2) {
+                    buffer.clear(invalidateEncoder: true)
+                } else {
+                    _ = buffer.flush()
+                }
+            }
+        }
+
+        let waitResult = group.wait(timeout: .now() + .seconds(10))
+        XCTAssertEqual(waitResult, .success, "PreRecordBuffer must never deadlock across tab-switch encoder invalidation and frame encoding")
+    }
+
+    @MainActor
+    func testRealHardwareCameraTabRoundtripsAndCaptureNeverFreeze() async throws {
+        guard AVCaptureDevice.default(for: .video) != nil else {
+            throw XCTSkip("Simulator has no physical AVCaptureDevice; runs on connected iPhone hardware.")
+        }
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+            throw XCTSkip("Camera permission not yet authorized on device.")
+        }
+
+        let service = CaptureService()
+        defer {
+            service.stopSession()
+        }
+
+        // 초기 진입 + 5회 탭 전환 왕복(Camera -> Gallery/Settings -> Camera) 스트레스 검증
+        for round in 0..<5 {
+            service.startSessionRefreshingConfiguration()
+
+            let startDeadline = ContinuousClock.now + .seconds(4)
+            while !service.isSessionRunning, ContinuousClock.now < startDeadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertTrue(service.isSessionRunning, "Round \(round): session must start running after returning to Camera tab")
+
+            if service.preRecordBuffer.isEnabled {
+                let preRollDeadline = ContinuousClock.now + .seconds(3)
+                while service.preRollSeconds < 1, ContinuousClock.now < preRollDeadline {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                XCTAssertGreaterThanOrEqual(
+                    service.preRollSeconds,
+                    1,
+                    "Round \(round): AppleAVE hardware PreRecordBuffer must actively encode frames after tab return without deadlocking"
+                )
+            }
+
+            // 다른 탭(Gallery / Settings)으로 이탈 시뮬레이션
+            service.stopSession()
+            let stopDeadline = ContinuousClock.now + .seconds(3)
+            while service.isSessionRunning, ContinuousClock.now < stopDeadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertFalse(service.isSessionRunning, "Round \(round): session must stop cleanly without writerQueue/sessionQueue deadlock")
+        }
+
+        // 5회 왕복 직후 다시 카메라 탭으로 복귀하여 실제 사진 촬영까지 정상 완료되는지 확인
+        service.startSessionRefreshingConfiguration()
+        let finalDeadline = ContinuousClock.now + .seconds(4)
+        while !service.isSessionRunning, ContinuousClock.now < finalDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(service.isSessionRunning)
+        try await Task.sleep(for: .milliseconds(800))
+
+        let photoExpectation = expectation(description: "Photo capture succeeds after 5 tab roundtrips")
+        service.capturePhoto { result in
+            if case let .success(photo) = result {
+                XCTAssertGreaterThan(photo.fileData.count, 1_000)
+            } else {
+                XCTFail("Photo capture failed after tab roundtrips: \(result)")
+            }
+            photoExpectation.fulfill()
+        }
+        await fulfillment(of: [photoExpectation], timeout: 6.0)
+    }
+
     func testLandscapePreRecordAndLivePassthroughProducesPlayableQuickTimeMOV() async throws {
         let buffer = PreRecordBuffer(duration: 2.0, codec: .h264, frameRate: 15)
 
