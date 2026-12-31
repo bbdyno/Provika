@@ -83,14 +83,33 @@ Provika는 카메라 앱이 아니라 **서명된 증거 포맷을 정의하는 
 
 - 두 경로 모두 `RemoteCaptureControl` 을 거쳐 화면 버튼과 같은 명령 경로(`ActiveAppPhysicalCaptureControl`)를 탑니다.
   명령 출처(`active-app-intent`, `paired-watch`)는 진단용이며 **클레임에 들어가지 않습니다.** 증거 포맷은 바뀌지 않습니다.
+- 녹화가 멈춘 것과 저장이 끝난 것은 다릅니다. 스냅샷의 `saveState`(saving/saved/failed)가 봉인 결과를 따로 알리고,
+  워치는 `saved` 를 받은 뒤에만 "저장 완료"를 보여 줍니다.
 - 명령은 토글이 아니라 **원하는 상태**(start/stop)입니다. 이미 그 상태면 아무것도 하지 않습니다.
 - `started`·`stopped` 는 녹화 상태가 실제로 바뀐 것을 확인한 뒤에만 돌려줍니다(기본 3초 대기, 넘기면 `failed`).
   워치는 이 확인을 받은 뒤에만 표시를 바꾸고 햅틱을 울립니다. 누른 순간 낙관적으로 바꾸지 마십시오.
 - 워치는 서명·저장을 하지 않습니다. 메시지 형식은 `Sources/RemoteControl/RemoteCaptureProtocol.swift` 에 있고 앱·워치가 함께 컴파일합니다.
 - 워치가 꺼져 있을 때 남길 상태(`applicationContext`)는 쓰지 않습니다. 낡은 "녹화 중"을 보여 주지 않도록 워치가 켜질 때마다 새로 묻습니다.
-- 녹화 시작·정지에 소리를 내지 않습니다. 마이크로 증거 영상과 선녹화 버퍼에 들어갑니다.
+- 녹화 시작·정지에 스피커로 소리를 내지 않습니다. 마이크로 증거 영상과 선녹화 버퍼에 들어갑니다.
+  예외는 에어팟 기둥을 눌렀을 때(iOS 26 이상)뿐이며, 시스템이 그 에어팟으로만 재생하고 상태가 바뀐 것을 확인한 뒤에 울립니다.
 - 워치 문자열은 `Resources/Watch/Localizable.xcstrings` 에 있습니다. 워치↔폰 통신과 이중 탭은 실기기 확인이 필요합니다.
 - 잠금 상태 동작은 시뮬레이터로 검증할 수 없습니다. 실기기 확인이 필요합니다.
+
+### 녹화 원본의 보존과 복구
+
+- 녹화 중 원본은 `VideoEvidencePackages/.recording-<식별자>.mov` 이고, 옆에 촬영 시각·위치·권한을 적은 같은 이름의 `.json` 이 있습니다.
+  봉인이 끝나야 지웁니다. **봉인에 실패하면 원본을 지우지 않습니다.**
+- 5초마다 조각을 닫으므로 강제 종료돼도 직전 조각까지 재생됩니다. 다음 실행 때 `PendingVideoRecoveryStore` 가 같은 경로로 봉인합니다.
+- 복구한 영상의 `finalization.completedAtUTC` 는 복구한 시각입니다. 촬영 시각 기록이 없는 원본은 봉인하지 않고 내보내기만 허용합니다.
+- 지금 녹화·봉인 중인 파일은 `ActiveVideoRecordings` 에 등록돼 복구가 건드리지 않습니다.
+
+### 실시간 현황 (잠금 화면·CarPlay)
+
+- `RecordingActivityController` 가 실제 녹화·봉인 상태가 바뀐 뒤에만 갱신합니다. 위치·차량번호는 담지 않습니다.
+- CarPlay 에는 iOS 26 이상에서 작은 크기로 나오며 **버튼이 동작하지 않습니다.** 조작 버튼을 넣지 마십시오.
+- 60초 동안 갱신이 없으면 "녹화 중" 대신 "상태 확인 불가"로 바뀝니다.
+
+실기기 점검 항목은 [docs-internal/DeviceChecklist.md](docs-internal/DeviceChecklist.md) 에 있습니다.
 
 ## 4. 증거 포맷을 건드릴 때
 
@@ -109,6 +128,17 @@ Provika는 카메라 앱이 아니라 **서명된 증거 포맷을 정의하는 
 | --- | --- | --- | --- |
 | 영상 컨테이너 | `original.mov` / `video/quicktime` | `original.mp4` / `video/mp4` | Android `MediaMuxer` 가 QuickTime 을 출력하지 못함 |
 | 위치 출처 | `core-location-device` | `fused-location-device` | Android 좌표는 Fused Location Provider 에서 옴 |
+
+다음 값은 두 판이 **같은 뜻**으로 적습니다.
+
+| 영상 클레임 필드 | 뜻 |
+| --- | --- |
+| `capture.deviceTimeUTC` | 영상 **첫 프레임**의 기기 시각. 선녹화가 있으면 버튼을 누른 때보다 앞섭니다 |
+| `microphoneAuthorization` | 마이크 **권한** 상태. 소리가 담겼는지는 `audioIncluded` 가 말합니다 |
+| `silentRecordingDecision` | 권한이 있었는데 소리가 없으면 `allow-silent-when-microphone-unavailable` |
+
+`allow-silent-when-microphone-unavailable` 은 2026-12-31 에 추가했습니다. 그 전에 나간 앱의 검증기는 이 값을 모르므로
+**이 값이 든 패키지를 거부합니다.** 두 플랫폼을 함께 내보내십시오.
 
 `VideoEvidenceMediaContract` 와 `EvidenceLocationSourceContract` 가 양쪽 값을 모두 인정합니다. 이 플랫폼은 계속 자기 네이티브 값을 기록합니다.
 
