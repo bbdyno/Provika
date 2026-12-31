@@ -219,6 +219,10 @@ enum ProvikaStrings {
                         static var body: String { value("settings.quickCapture.guide.actionButton.body") }
                         static var title: String { value("settings.quickCapture.guide.actionButton.title") }
                     }
+                    enum AirPods {
+                        static var body: String { value("settings.quickCapture.guide.airPods.body") }
+                        static var title: String { value("settings.quickCapture.guide.airPods.title") }
+                    }
                     enum CameraControl {
                         static var body: String { value("settings.quickCapture.guide.cameraControl.body") }
                         static var title: String { value("settings.quickCapture.guide.cameraControl.title") }

@@ -20,6 +20,7 @@ final class ActiveAppPhysicalCaptureControl {
     private let startVideo: () -> Void
     private let stopVideo: () -> Void
     private let isBusy: () -> Bool
+    private let isRecordingConfirmed: () -> Bool
     private(set) var primaryBehavior: PrimaryBehavior
     private(set) var videoCommandActive = false
     // 앱 실행 직후 이전 버튼에서 떨어지는 고아(orphan) `.ended` 이벤트가 오발사되지 않도록 `false`로 시작한다.
@@ -29,6 +30,7 @@ final class ActiveAppPhysicalCaptureControl {
         primaryBehavior: PrimaryBehavior = .videoToggle,
         physicalPrimaryAvailable: @escaping @Sendable () -> Bool = { true },
         isBusy: @escaping () -> Bool = { false },
+        isRecordingConfirmed: @escaping () -> Bool = { false },
         capturePhoto: @escaping () -> Void,
         startVideo: @escaping () -> Void,
         stopVideo: @escaping () -> Void,
@@ -37,6 +39,7 @@ final class ActiveAppPhysicalCaptureControl {
         self.primaryBehavior = primaryBehavior
         self.physicalPrimaryAvailable = physicalPrimaryAvailable
         self.isBusy = isBusy
+        self.isRecordingConfirmed = isRecordingConfirmed
         self.capturePhoto = capturePhoto
         self.startVideo = startVideo
         self.stopVideo = stopVideo
@@ -147,7 +150,11 @@ final class ActiveAppPhysicalCaptureControl {
     }
 
     func makeInteraction() -> AVCaptureEventInteraction {
-        AVCaptureEventInteraction(primary: { [weak self] event in
+        if #available(iOS 26.0, *) {
+            // 기본음은 녹화 시작과 정지를 구분하지 않는다. 직접 고른 소리를 낸다.
+            AVCaptureEventInteraction.defaultCaptureSoundDisabled = true
+        }
+        return AVCaptureEventInteraction(primary: { [weak self] event in
             let phase: EventPhase? = switch event.phase {
             case .began: .began
             case .ended: .ended
@@ -155,10 +162,35 @@ final class ActiveAppPhysicalCaptureControl {
             @unknown default: nil
             }
             guard let phase else { return }
-            Task { @MainActor in self?.receive(phase, primary: true) }
+            Task { @MainActor in
+                guard let self else { return }
+                let wasActive = self.videoCommandActive
+                self.receive(phase, primary: true)
+                if #available(iOS 26.0, *), event.shouldPlaySound, phase == .ended {
+                    await self.playAirPodsConfirmation(for: event, wasActive: wasActive)
+                }
+            }
         }, secondary: { _ in
             // Secondary is deliberately left to system behavior for this release.
         })
+    }
+
+    /// 에어팟 기둥을 눌렀을 때만 그 에어팟으로 소리를 낸다. 아이폰 스피커로는 나가지 않는다.
+    /// 녹화 상태가 실제로 바뀐 것을 확인한 뒤에 울리고, 확인하지 못하면 소리를 내지 않는다.
+    @available(iOS 26.0, *)
+    private func playAirPodsConfirmation(for event: AVCaptureEvent, wasActive: Bool) async {
+        if primaryBehavior == .photo {
+            _ = event.play(.cameraShutter)
+            return
+        }
+        let expected = !wasActive
+        guard videoCommandActive == expected else { return }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while isRecordingConfirmed() != expected {
+            guard ContinuousClock.now < deadline else { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        _ = event.play(expected ? .beginVideoRecording : .endVideoRecording)
     }
 
     static func register(_ control: ActiveAppPhysicalCaptureControl, for session: AVCaptureSession) {

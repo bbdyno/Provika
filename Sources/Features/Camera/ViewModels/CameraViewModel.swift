@@ -133,6 +133,7 @@ final class CameraViewModel {
 
         let physicalControl = ActiveAppPhysicalCaptureControl(
             isBusy: { [weak self] in self?.photoEvidenceCoordinator?.state == .capturing },
+            isRecordingConfirmed: { [weak self] in self?.isRecording == true },
             capturePhoto: { [weak self] in self?.capturePhotoDirect() },
             startVideo: { [weak self] in self?.startRecording() },
             stopVideo: { [weak self] in self?.stopRecording() }

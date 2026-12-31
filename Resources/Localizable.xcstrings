@@ -5005,6 +5005,78 @@
         }
       }
     },
+    "settings.quickCapture.guide.airPods.body": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On iOS 26 or later, press the stem of AirPods with the H2 chip to start or stop recording. In the Settings app, select your AirPods and choose a press type under Camera Remote. The camera screen must be open on iPhone, and the confirmation sound plays only in your AirPods. Not available in some countries and regions."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 26以降では、H2チップ搭載AirPodsの軸を押すと録画を開始または停止できます。設定アプリでAirPodsを選び、カメラリモコンで押し方を選択してください。iPhoneでカメラ画面を開いておく必要があり、確認音はAirPodsからのみ聞こえます。一部の国や地域では利用できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 26 이상에서 H2 칩이 있는 AirPods의 기둥을 누르면 녹화를 시작하거나 멈춥니다. 설정 앱에서 AirPods를 고르고 카메라 리모컨에서 누르기 방식을 정하세요. iPhone에서 카메라 화면이 열려 있어야 하며, 확인 소리는 AirPods로만 들립니다. 일부 국가와 지역에서는 사용할 수 없습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在 iOS 26 或更高版本中，按压配备 H2 芯片的 AirPods 耳机柄即可开始或停止录制。请在“设置”App 中选择 AirPods，并在相机遥控中选择按压方式。iPhone 上需打开相机画面，确认音仅通过 AirPods 播放。部分国家和地区不可用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 iOS 26 或以上版本中，按壓配備 H2 晶片的 AirPods 耳機柄即可開始或停止錄製。請在「設定」App 中選擇 AirPods，並在相機遙控中選擇按壓方式。iPhone 上需開啟相機畫面，確認音只會透過 AirPods 播放。部分國家和地區無法使用。"
+          }
+        }
+      }
+    },
+    "settings.quickCapture.guide.airPods.title": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AirPods"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AirPods"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AirPods"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "AirPods"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AirPods"
+          }
+        }
+      }
+    },
     "settings.quickLaunch.action.capturePhoto": {
       "comment": "zh-Hans translation is provisional and requires human approval.",
       "extractionState": "manual",
