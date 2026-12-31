@@ -73,6 +73,13 @@ enum ProvikaStrings {
                 static var stop: String { value("camera.record.stop") }
             }
             enum Recording { static var indicator: String { value("camera.recording.indicator") } }
+            enum Seal {
+                static var couldNotStart: String { value("camera.seal.couldNotStart") }
+                static var nothingRecorded: String { value("camera.seal.nothingRecorded") }
+                static var originalKept: String { value("camera.seal.originalKept") }
+                static var saved: String { value("camera.seal.saved") }
+                static var saving: String { value("camera.seal.saving") }
+            }
             enum Sentinel {
                 static var active: String { value("camera.sentinel.active") }
                 static var label: String { value("camera.sentinel.label") }
@@ -139,6 +146,16 @@ enum ProvikaStrings {
                 static var hint: String { value("gallery.recording.accessibility.hint") }
                 static var label: String { value("gallery.recording.accessibility.label") }
             } }
+            enum Recovery {
+                static func banner(_ count: Int) -> String {
+                    String(format: value("gallery.recovery.banner"), count)
+                }
+                static var deleteConfirm: String { value("gallery.recovery.deleteConfirm") }
+                static var explanation: String { value("gallery.recovery.explanation") }
+                static var retry: String { value("gallery.recovery.retry") }
+                static var title: String { value("gallery.recovery.title") }
+                static var unknownTime: String { value("gallery.recovery.unknownTime") }
+            }
             enum Search {
                 static var placeholder: String { value("gallery.search.placeholder") }
             }

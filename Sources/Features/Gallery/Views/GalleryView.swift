@@ -48,6 +48,8 @@ struct GalleryView: View {
         NavigationStack(path: $navigationPath) {
             ScrollView {
                 VStack(spacing: 0) {
+                    PendingVideoRecoveryBanner()
+
                     // 검색은 모든 날짜를 대상으로 하므로, 검색 중에는 날짜 선택을 보여 주지 않는다.
                     if !isSearching {
                         calendarSection(recordedDays: recordedDays)
@@ -444,6 +446,7 @@ struct GalleryView: View {
         #if DEBUG
         guard !ScreenshotFixtures.isEnabled else { return }
         #endif
+        PendingVideoRecoveryStore.shared.refresh()
         Task {
             await viewModel.reconcileStorageIfNeeded(in: modelContext)
             await viewModel.verifyUnverifiedRecords(records, in: modelContext)

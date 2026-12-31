@@ -24,7 +24,10 @@ final class VideoWriter {
     private(set) var outputURL: URL?
     private(set) var hasAppendedAudio = false
     private(set) var includesAudioTrack = false
-    private var startTime: CMTime?
+    private(set) var startTime: CMTime?
+    /// 저장 공간 부족 등으로 더 쓸 수 없게 됐을 때 한 번만 불린다.
+    var onFailure: (() -> Void)?
+    private var didReportFailure = false
     private var lastVideoPTS: CMTime = .invalid
     private let logger = Logger(subsystem: "com.bbdyno.app.provika", category: "VideoWriter")
 
@@ -39,6 +42,7 @@ final class VideoWriter {
         try? FileManager.default.removeItem(at: url)
         outputURL = url
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        Self.enableCrashResilience(on: writer)
 
         let videoSettings: [String: Any] = [
             AVVideoCodecKey: codec,
@@ -73,6 +77,7 @@ final class VideoWriter {
         assetWriter = writer
         startTime = nil
         lastVideoPTS = .invalid
+        didReportFailure = false
         hasAppendedAudio = false
         isWriting = true
         logger.info("비디오 작성 시작(픽셀 인코딩): \(url.lastPathComponent)")
@@ -88,6 +93,7 @@ final class VideoWriter {
         try? FileManager.default.removeItem(at: url)
         outputURL = url
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        Self.enableCrashResilience(on: writer)
 
         let vInput = AVAssetWriterInput(
             mediaType: .video,
@@ -109,6 +115,7 @@ final class VideoWriter {
         assetWriter = writer
         startTime = nil
         lastVideoPTS = .invalid
+        didReportFailure = false
         hasAppendedAudio = false
         isWriting = true
         logger.info("비디오 작성 시작(압축 패스스루): \(url.lastPathComponent)")
@@ -151,6 +158,7 @@ final class VideoWriter {
 
     func appendVideoBuffer(_ pixelBuffer: CVPixelBuffer, at presentationTime: CMTime) {
         guard isWriting, mode == .pixelBuffer, let writer = assetWriter, let adaptor = pixelBufferAdaptor else { return }
+        reportFailureIfNeeded(writer)
         guard presentationTime.isValid, presentationTime.isNumeric else { return }
         if lastVideoPTS.isValid, CMTimeCompare(presentationTime, lastVideoPTS) <= 0 { return }
 
@@ -167,11 +175,14 @@ final class VideoWriter {
         guard let videoInput, videoInput.isReadyForMoreMediaData else { return }
         if adaptor.append(pixelBuffer, withPresentationTime: presentationTime) {
             lastVideoPTS = presentationTime
+        } else {
+            reportFailureIfNeeded(writer)
         }
     }
 
     func appendEncodedVideoBuffer(_ sampleBuffer: CMSampleBuffer, waitForReady: Bool = false) {
         guard isWriting, mode == .encodedPassthrough, let writer = assetWriter, let videoInput else { return }
+        reportFailureIfNeeded(writer)
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard pts.isValid, pts.isNumeric else { return }
         if lastVideoPTS.isValid, CMTimeCompare(pts, lastVideoPTS) <= 0 { return }
@@ -213,8 +224,13 @@ final class VideoWriter {
     func finishWriting() async -> URL? {
         guard isWriting, let writer = assetWriter else { return nil }
         isWriting = false
-        guard startTime != nil, writer.status == .writing else {
+        guard startTime != nil else {
             writer.cancelWriting()
+            return nil
+        }
+        // 쓰는 도중 실패한 파일은 지우지 않는다. 마지막 조각까지는 재생되므로 복구에 쓴다.
+        guard writer.status == .writing else {
+            logger.error("비디오 작성 중단됨: \(String(describing: writer.error))")
             return nil
         }
 
@@ -233,6 +249,19 @@ final class VideoWriter {
     }
 
     // MARK: - Private
+
+    /// 앱이 강제 종료돼도 직전 조각까지 재생되도록 주기적으로 조각을 닫는다.
+    private static func enableCrashResilience(on writer: AVAssetWriter) {
+        writer.movieFragmentInterval = CMTime(seconds: 5, preferredTimescale: 600)
+        writer.initialMovieFragmentInterval = CMTime(seconds: 1, preferredTimescale: 600)
+    }
+
+    private func reportFailureIfNeeded(_ writer: AVAssetWriter) {
+        guard writer.status == .failed, !didReportFailure else { return }
+        didReportFailure = true
+        logger.error("비디오 작성 실패: \(String(describing: writer.error))")
+        onFailure?()
+    }
 
     private func configureAudioInputIfNeeded(
         on writer: AVAssetWriter,

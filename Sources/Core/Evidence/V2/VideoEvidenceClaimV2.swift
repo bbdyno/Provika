@@ -168,6 +168,7 @@ struct VideoEvidenceClaimV2: Codable, Equatable, Sendable {
     }
 
     struct Capture: Codable, Equatable, Sendable {
+        /// 영상 첫 프레임의 기기 시각. 선녹화가 있으면 녹화 버튼을 누른 때보다 앞선다.
         let deviceTimeUTC: String
         let timeSource: String
 

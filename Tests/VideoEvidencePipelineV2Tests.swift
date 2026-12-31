@@ -95,7 +95,7 @@ final class VideoEvidencePipelineV2Tests: XCTestCase {
         XCTAssertEqual(pipeline.publish(try input(in: root)), .failed(.verificationRejected))
         XCTAssertTrue(pipeline.stageLog.contains(.verifierAccepted) == false)
         XCTAssertTrue(pipeline.stageLog.contains(.derivativeEligible) == false)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["staging.mov"], "원본은 남기고 패키지는 노출하지 않는다")
     }
 
     func testInterruptedRecordingNotPublishable() throws {
@@ -103,7 +103,7 @@ final class VideoEvidencePipelineV2Tests: XCTestCase {
         let pipeline = makePipeline(root: root, awaitFinalization: { _ in throw TestVideoError.expected })
         XCTAssertEqual(pipeline.publish(try input(in: root)), .failed(.finalizationFailed))
         XCTAssertFalse(pipeline.stageLog.contains(.atomicPackagePublished))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["staging.mov"], "원본은 남기고 패키지는 노출하지 않는다")
     }
 
     func testLegacyVideoCompatibility() throws {

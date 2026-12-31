@@ -68,7 +68,6 @@ final class VideoEvidencePackageFinalizerV2 {
             .appendingPathComponent(".\(packageDirectory.lastPathComponent).video-staging-\(UUID().uuidString)", isDirectory: true)
         do {
             try fileManager.createDirectory(at: staging, withIntermediateDirectories: true)
-            defer { try? fileManager.removeItem(at: staging) }
 
             let mediaName = claim.media.fileName
             guard VideoEvidenceMediaContract.permits(fileName: mediaName, mediaType: claim.media.mediaType) else {
@@ -117,9 +116,15 @@ final class VideoEvidencePackageFinalizerV2 {
             try fileManager.moveItem(at: staging, to: packageDirectory)
             return packageDirectory
         } catch {
-            // Idempotent cleanup/quarantine policy: remove only Task-owned
-            // staging. A pre-existing destination is never replaced.
-            try? fileManager.removeItem(at: staging)
+            // 해시·서명 중 실패해도 원본은 하나뿐이므로 먼저 제자리로 돌려놓는다. 되돌리지 못했으면
+            // 준비 폴더를 지우지 않는다. 이미 있던 목적지는 건드리지 않는다.
+            let original = staging.appendingPathComponent(claim.media.fileName)
+            if fileManager.fileExists(atPath: original.path) {
+                try? fileManager.moveItem(at: original, to: stagedVideoURL)
+            }
+            if !fileManager.fileExists(atPath: original.path) {
+                try? fileManager.removeItem(at: staging)
+            }
             throw error
         }
     }

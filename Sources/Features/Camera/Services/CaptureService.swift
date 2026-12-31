@@ -19,6 +19,23 @@ enum PhotoCaptureErrorV2: Error, Equatable {
     case captureFailed
 }
 
+/// 정지한 영상이 증거로 저장되기까지의 상태. 워치·실시간 현황도 이 값을 따른다.
+enum VideoSealState: Equatable, Sendable {
+    case idle
+    case sealing
+    case saved
+    case failed(VideoRecordingFailure)
+}
+
+enum VideoRecordingFailure: Error, Equatable, Sendable {
+    /// 녹화를 시작하지 못했다. 남은 영상은 없다.
+    case couldNotStart
+    /// 봉인하지 못했지만 원본은 남아 있다.
+    case originalKept
+    /// 프레임이 한 장도 기록되지 않았다.
+    case nothingRecorded
+}
+
 @Observable
 final class CaptureService: NSObject {
 
@@ -41,6 +58,8 @@ final class CaptureService: NSObject {
 
     // Evidence V2 영상 봉인 완료 콜백: (패키지 디렉터리 URL, 검증된 VideoEvidenceClaimV2)
     var onVideoEvidenceCaptured: ((URL, VideoEvidenceClaimV2) -> Void)?
+    // 봉인 상태가 바뀔 때 메인 스레드에서 불린다.
+    var onSealStateChanged: ((VideoSealState) -> Void)?
     // 비차단 온디바이스 Vision/모션 샘플링 훅: (원본 클린 CVPixelBuffer, PTS 초, 녹화 내 오프셋 초?, 녹화 중 여부)
     var onVideoFrameForVision: ((CVPixelBuffer, TimeInterval, Double?, Bool) -> Void)?
     // 레거시 콜백 호환 슬롯
@@ -105,12 +124,18 @@ final class CaptureService: NSObject {
     private var recordingOrientation: CGImagePropertyOrientation = .up
     private var latestVideoDimensions = CMVideoDimensions(width: 1080, height: 1920)
     private var recordedVideoDimensions = CMVideoDimensions(width: 1080, height: 1920)
-    private var recordingStartLocation: CLLocation?
-    private var recordingMicAuthorization: VideoMicrophoneAuthorization = .notDetermined
+    private var activeRecordingID: UUID?
+    // 앞 영상 파일을 닫는 동안 들어온 시작 요청은 파일이 닫힌 뒤에 처리한다. 둘이 같은 기록기를 쓴다.
+    private var isClosingFile = false
+    private var startRequestedWhileClosing = false
     private var isRecordingPassthrough = false
 
     override init() {
         super.init()
+        videoWriter.onFailure = { [weak self] in
+            // 저장 공간 부족 등으로 더 쓸 수 없으면 멈추고, 여기까지 기록된 부분을 봉인한다.
+            DispatchQueue.main.async { self?.stopRecording() }
+        }
         preRecordBuffer.onBufferedSecondsChanged = { [weak self] seconds in
             DispatchQueue.main.async {
                 self?.preRollSeconds = seconds
@@ -207,6 +232,10 @@ final class CaptureService: NSObject {
 
     func startRecording() {
         guard !isRecording else { return }
+        guard !isClosingFile else {
+            startRequestedWhileClosing = true
+            return
+        }
 
         let deviceOrientation = UIDevice.current.orientation.isValidInterfaceOrientation
             ? UIDevice.current.orientation
@@ -242,15 +271,14 @@ final class CaptureService: NSObject {
                 guard let self, !self.isRecording else { return }
                 self.recordingOrientation = orientation
                 self.currentPreviewOrientation = orientation
-                self.recordingStartLocation = startLocation
-                self.recordingMicAuthorization = micAuth
 
                 let now = Date()
-                let packageRoot = FileStorage.videoEvidencePackageRoot
-                let stagedVideoURL = packageRoot.appendingPathComponent(
-                    ".recording-\(UUID().uuidString.lowercased()).mov",
-                    isDirectory: false
-                )
+                let clockNow = CMClockGetTime(self.session.synchronizationClock ?? CMClockGetHostTimeClock())
+                let recordingID = UUID()
+                let staging = VideoRecordingStaging(root: FileStorage.videoEvidencePackageRoot)
+                let stagedVideoURL = staging.mediaURL(recordingID)
+                // 파일을 만들기 전에 등록해, 시작 직후 도는 복구가 이 파일을 건드리지 않게 한다.
+                ActiveVideoRecordings.insert(recordingID)
                 let recordingDimensions = self.rotatedDimensions(of: self.latestVideoDimensions, for: orientation)
                 self.recordedVideoDimensions = recordingDimensions
                 let avCodec: AVVideoCodecType = (self.currentCodec == .h264) ? .h264 : .hevc
@@ -298,6 +326,33 @@ final class CaptureService: NSObject {
                         )
                     }
 
+                    // 선녹화가 들어간 영상은 버튼을 누른 때보다 먼저 시작한다. 촬영 시각은 첫 프레임을 따른다.
+                    let firstFrameDate = self.videoWriter.startTime.flatMap {
+                        VideoCaptureStartClock.firstFrameDate(
+                            now: now,
+                            clockNow: clockNow,
+                            firstFrameTime: $0,
+                            maximumLead: 120
+                        )
+                    } ?? now.addingTimeInterval(-flushedSpan)
+                    let metadata = VideoEvidenceCaptureMetadataV2.current(
+                        deviceModel: self.cachedDeviceModelName,
+                        systemVersion: self.cachedSystemVersion
+                    )
+                    try staging.writeJournal(
+                        VideoRecordingJournal(
+                            captureStartedAtUTC: Self.isoFormatter.string(from: firstFrameDate),
+                            microphoneAuthorization: micAuth,
+                            location: Self.makeClaimLocation(from: startLocation),
+                            appVersion: metadata.appVersion,
+                            appBuild: metadata.appBuild,
+                            deviceModel: metadata.deviceModel,
+                            systemVersion: metadata.systemVersion
+                        ),
+                        id: recordingID
+                    )
+
+                    self.activeRecordingID = recordingID
                     self.isRecordingPassthrough = startedWithPassthrough
                     self.recordingStartTime = now
                     self.elapsedTime = 0
@@ -310,19 +365,30 @@ final class CaptureService: NSObject {
                 } catch {
                     self.isRecordingPassthrough = false
                     self.logger.error("녹화 시작 실패: \(error.localizedDescription)")
+                    let writer = self.videoWriter
+                    Task.detached {
+                        _ = await writer.finishWriting()
+                        staging.remove(recordingID)
+                        ActiveVideoRecordings.remove(recordingID)
+                    }
+                    self.publishSealState(.failed(.couldNotStart))
+                    self.afterRecordingCleanup()
                 }
             }
         }
     }
 
     func stopRecording() {
+        startRequestedWhileClosing = false
         guard isRecording else { return }
-        let capturedStartTime = recordingStartTime ?? Date()
-        let capturedLocation = recordingStartLocation
-        let capturedMicAuth = recordingMicAuthorization
+        isClosingFile = true
         let finalDuration = elapsedTime
         isRecording = false
-        isRecordingPassthrough = false
+        publishSealState(.sealing)
+
+        // 화면을 벗어나며 멈춘 경우에도 해시·서명을 마칠 시간을 요청한다. 모자라면 다음 실행 때 복구한다.
+        let backgroundTask = BackgroundSealingTask()
+        backgroundTask.begin()
 
         DispatchQueue.main.async { [weak self] in
             self?.stopTimer()
@@ -330,75 +396,75 @@ final class CaptureService: NSObject {
         }
 
         Task.detached(priority: .userInitiated) { [weak self] in
+            defer { backgroundTask.end() }
             guard let self else { return }
-            guard let stagedVideoURL = await self.videoWriter.finishWriting() else {
-                self.logger.error("비디오 파일 저장 실패")
+            let recordingID: UUID? = await withCheckedContinuation { continuation in
+                self.writerQueue.async {
+                    self.isRecordingPassthrough = false
+                    let id = self.activeRecordingID
+                    self.activeRecordingID = nil
+                    continuation.resume(returning: id)
+                }
+            }
+            let finished = await self.videoWriter.finishWriting() != nil
+            await MainActor.run {
+                self.isClosingFile = false
+                if self.startRequestedWhileClosing {
+                    self.startRequestedWhileClosing = false
+                    self.startRecording()
+                }
+            }
+            guard let recordingID else {
+                self.publishSealState(.failed(.nothingRecorded))
+                self.afterRecordingCleanup()
+                return
+            }
+            let staging = VideoRecordingStaging(root: FileStorage.videoEvidencePackageRoot)
+            if !finished {
+                self.logger.error("비디오 파일을 정상적으로 닫지 못함. 기록된 부분으로 봉인을 시도한다")
+            }
+            guard staging.hasMedia(recordingID) else {
+                staging.remove(recordingID)
+                ActiveVideoRecordings.remove(recordingID)
+                self.publishSealState(.failed(.nothingRecorded))
                 self.afterRecordingCleanup()
                 return
             }
 
-            let finalizedAt = Date()
-            let asset = AVURLAsset(url: stagedVideoURL)
-            let actualHasAudioTrack = !((try? await asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty
-            let silentDecision: VideoSilentRecordingDecision = actualHasAudioTrack
-                ? .disallow
-                : .allowWhenMicrophoneDenied
-            let audioObservation = VideoAudioPermissionObservation(
-                microphoneAuthorization: capturedMicAuth,
-                silentRecordingDecision: silentDecision,
-                audioIncluded: actualHasAudioTrack
-            )
-            let claimLocation = Self.makeClaimLocation(from: capturedLocation)
-
-            let metadata = VideoEvidenceCaptureMetadataV2.current(
-                deviceModel: self.cachedDeviceModelName,
-                systemVersion: self.cachedSystemVersion
-            )
-            let pipeline = VideoEvidenceCapturePipelineV2(
-                rootDirectory: FileStorage.videoEvidencePackageRoot,
-                metadata: metadata
-            )
-            let input = VideoEvidenceCaptureInputV2(
-                stagedVideoURL: stagedVideoURL,
-                capturedAtUTC: Self.isoFormatter.string(from: capturedStartTime),
-                finalizedAtUTC: Self.isoFormatter.string(from: finalizedAt),
-                audioObservation: audioObservation,
-                location: claimLocation
-            )
-
-            let result = pipeline.publish(input)
-            switch result {
-            case let .completed(packageDirectory, derivativeEligible):
-                let claimURL = packageDirectory.appendingPathComponent("claim.json")
-                if let claimData = try? Data(contentsOf: claimURL),
-                   let claim = try? JSONDecoder().decode(VideoEvidenceClaimV2.self, from: claimData) {
-                    if derivativeEligible {
-                        let recordID = "video-package:\(claim.packageID.uuidString.lowercased())"
-                        let mediaURL = packageDirectory.appendingPathComponent(claim.media.fileName)
-                        _ = await EvidenceThumbnailStore.cacheVideoThumbnail(
-                            from: mediaURL,
-                            forRecordID: recordID
-                        )
-                    }
-                    await MainActor.run {
-                        self.onVideoEvidenceCaptured?(packageDirectory, claim)
-                        let mediaURL = packageDirectory.appendingPathComponent(claim.media.fileName)
-                        self.onRecordingFinished?(mediaURL, claimURL, finalDuration, claim.media.sha256)
-                    }
+            let sealed = await VideoRecordingSealer(staging: staging).seal(recordingID)
+            // 실패를 알리기 전에 풀어 둬야 복구 목록에 바로 나타난다.
+            ActiveVideoRecordings.remove(recordingID)
+            switch sealed {
+            case let .success(output):
+                await MainActor.run {
+                    self.onVideoEvidenceCaptured?(output.packageDirectory, output.claim)
+                    self.onRecordingFinished?(
+                        output.packageDirectory.appendingPathComponent(output.claim.media.fileName),
+                        output.packageDirectory.appendingPathComponent("claim.json"),
+                        finalDuration,
+                        output.claim.media.sha256
+                    )
                 }
-            case let .failed(error):
+                self.publishSealState(.saved)
+            case let .failure(error):
                 self.logger.error("영상 증거 V2 봉인 실패: \(String(describing: error))")
+                self.publishSealState(.failed(.originalKept))
             }
 
             self.afterRecordingCleanup()
         }
     }
 
+    private func publishSealState(_ state: VideoSealState) {
+        DispatchQueue.main.async { [weak self] in self?.onSealStateChanged?(state) }
+    }
+
     private func afterRecordingCleanup() {
         DispatchQueue.main.async { [weak self] in
+            // 봉인하는 사이 새 녹화가 시작됐으면 그 녹화의 시각을 지우지 않는다.
+            guard self?.isRecording == false else { return }
             self?.recordingStartTime = nil
             self?.elapsedTime = 0
-            self?.recordingStartLocation = nil
         }
         sessionQueue.async { [weak self] in
             guard let self else { return }
@@ -1246,6 +1312,30 @@ final class CaptureService: NSObject {
             headingDegrees: location.course >= 0 ? location.course : nil,
             speedMetersPerSecond: location.speed >= 0 ? location.speed : nil
         )
+    }
+}
+
+/// 정지 뒤 봉인이 끝날 때까지 백그라운드 실행 시간을 붙잡아 둔다.
+private final class BackgroundSealingTask: @unchecked Sendable {
+    private let lock = NSLock()
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    func begin() {
+        let started = UIApplication.shared.beginBackgroundTask(withName: "provika.seal-video") { [weak self] in
+            self?.end()
+        }
+        lock.lock()
+        identifier = started
+        lock.unlock()
+    }
+
+    func end() {
+        lock.lock()
+        let current = identifier
+        identifier = .invalid
+        lock.unlock()
+        guard current != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(current)
     }
 }
 

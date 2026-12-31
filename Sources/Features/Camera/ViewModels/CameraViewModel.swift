@@ -35,6 +35,7 @@ final class CameraViewModel {
     var liveDetectedPlate: String?
     var bookmarkFeedbackVisible = false
     var sentinelTriggerBanner: String?
+    private(set) var sealState: VideoSealState = .idle
 
     let captureService = CaptureService()
     let autoSentinelService = AutoSentinelService()
@@ -58,6 +59,7 @@ final class CameraViewModel {
     private var bookmarkFeedbackTask: Task<Void, Never>?
     private var sentinelBannerTask: Task<Void, Never>?
     private var autoStopRecordingTask: Task<Void, Never>?
+    private var sealStateResetTask: Task<Void, Never>?
     @ObservationIgnored
     private nonisolated(unsafe) var settingsObserver: NSObjectProtocol?
 
@@ -81,6 +83,10 @@ final class CameraViewModel {
 
         captureService.onVideoEvidenceCaptured = { [weak self] packageDirectory, claim in
             self?.persistVideoEvidenceRecord(packageDirectory: packageDirectory, claim: claim)
+        }
+
+        captureService.onSealStateChanged = { [weak self] state in
+            MainActor.assumeIsolated { self?.handleSealStateChange(state) }
         }
 
         let sentinel = autoSentinelService
@@ -276,6 +282,36 @@ final class CameraViewModel {
         )
     }
 
+    /// 저장 완료 표시는 잠시 뒤 거두고, 실패는 사용자가 확인하거나 새로 녹화할 때까지 남긴다.
+    func handleSealStateChange(_ state: VideoSealState) {
+        // 이전 영상을 봉인하는 사이 새 녹화가 시작됐으면 성공 표시로 새 녹화 상태를 덮지 않는다.
+        if isRecording, state == .saved { return }
+        sealStateResetTask?.cancel()
+        sealState = state
+
+        switch state {
+        case .saved:
+            sealStateResetTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                self?.clearSealState()
+            }
+        case .failed:
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            // 시작하지 못한 경우 버튼 상태가 "녹화 중"에 머물지 않게 맞춘다.
+            activeAppPhysicalCaptureControl?.syncRecordingState(isRecording)
+            PendingVideoRecoveryStore.shared.refresh()
+            checkLowStorageSpace()
+        case .idle, .sealing:
+            break
+        }
+    }
+
+    func clearSealState() {
+        sealStateResetTask?.cancel()
+        sealState = .idle
+    }
+
     func checkCameraPermission() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
@@ -308,6 +344,9 @@ final class CameraViewModel {
     }
 
     func syncPhysicalCaptureRecordingState() {
+        if isRecording {
+            clearSealState()
+        }
         activeAppPhysicalCaptureControl?.syncRecordingState(isRecording)
         updateScreenIdleTimerPolicy()
     }
