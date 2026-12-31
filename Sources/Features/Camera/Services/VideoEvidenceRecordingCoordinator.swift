@@ -10,6 +10,8 @@ enum VideoMicrophoneAuthorization: String, Codable, CaseIterable, Sendable {
 enum VideoSilentRecordingDecision: String, Codable, Sendable {
     case disallow
     case allowWhenMicrophoneDenied = "allow-silent-when-microphone-denied"
+    // 권한은 있었지만 통화 등 다른 앱이 마이크를 쓰고 있어 소리를 담지 못한 경우.
+    case allowWhenMicrophoneUnavailable = "allow-silent-when-microphone-unavailable"
 }
 
 struct VideoAudioPermissionObservation: Codable, Equatable, Sendable {
@@ -27,6 +29,25 @@ enum VideoAudioPermissionPolicy {
     enum Guidance: String, Equatable, Sendable {
         case requestMicrophonePermission = "request-microphone-permission"
         case microphoneRequired = "microphone-required-by-policy"
+    }
+
+    /// 완성된 영상의 실제 오디오 유무와 권한으로 기록값을 정한다. 권한이 있었는데 소리가 없으면 거부로 적지 않는다.
+    static func observation(
+        microphone: VideoMicrophoneAuthorization,
+        audioIncluded: Bool
+    ) -> VideoAudioPermissionObservation {
+        let decision: VideoSilentRecordingDecision = if audioIncluded {
+            .disallow
+        } else if microphone == .authorized {
+            .allowWhenMicrophoneUnavailable
+        } else {
+            .allowWhenMicrophoneDenied
+        }
+        return .init(
+            microphoneAuthorization: microphone,
+            silentRecordingDecision: decision,
+            audioIncluded: audioIncluded
+        )
     }
 
     static func evaluate(
