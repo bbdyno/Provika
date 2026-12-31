@@ -212,6 +212,8 @@ struct CameraView: View {
                 )
             }
 
+            sealStatus
+
             if viewModel.isThermalThrottled {
                 warningBanner(
                     text: ProvikaStrings.Localizable.Camera.Thermal.throttled,
@@ -250,6 +252,36 @@ struct CameraView: View {
         .padding(.top, 8)
     }
 
+    @ViewBuilder
+    private var sealStatus: some View {
+        switch viewModel.sealState {
+        case .idle:
+            EmptyView()
+        case .sealing:
+            statusCapsule(
+                text: ProvikaStrings.Localizable.Camera.Seal.saving,
+                systemImage: "lock.rotation",
+                tint: .white
+            )
+        case .saved:
+            statusCapsule(
+                text: ProvikaStrings.Localizable.Camera.Seal.saved,
+                systemImage: "checkmark.seal.fill",
+                tint: .green
+            )
+        case let .failed(failure):
+            Button { viewModel.clearSealState() } label: {
+                warningBanner(
+                    text: failure.message,
+                    systemImage: "exclamationmark.octagon.fill",
+                    background: .red.opacity(0.92)
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("recordingFailureBanner")
+        }
+    }
+
     private func statusCapsule(text: String, systemImage: String, tint: Color) -> some View {
         HStack(spacing: 5) {
             Image(systemName: systemImage)
@@ -274,7 +306,8 @@ struct CameraView: View {
                 .font(.caption)
             Text(text)
                 .font(.caption.weight(.semibold))
-                .lineLimit(2)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 12)
@@ -510,6 +543,16 @@ struct CameraView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(.red)
+        }
+    }
+}
+
+private extension VideoRecordingFailure {
+    var message: String {
+        switch self {
+        case .couldNotStart: ProvikaStrings.Localizable.Camera.Seal.couldNotStart
+        case .originalKept: ProvikaStrings.Localizable.Camera.Seal.originalKept
+        case .nothingRecorded: ProvikaStrings.Localizable.Camera.Seal.nothingRecorded
         }
     }
 }

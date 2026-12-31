@@ -56,6 +56,8 @@ let project = Project(
                     "UIInterfaceOrientationPortrait"
                 ],
                 "FIREBASE_ANALYTICS_COLLECTION_ENABLED": false,
+                // 녹화 상태를 잠금 화면과 차량 화면에 보여 주는 실시간 현황.
+                "NSSupportsLiveActivities": true,
                 // English fallback. InfoPlist.xcstrings supplies all five supported locales at runtime.
                 "NSCameraUsageDescription": "Provika uses the camera to record traffic violation evidence videos.",
                 "NSMicrophoneUsageDescription": "Provika records audio for evidence integrity.",

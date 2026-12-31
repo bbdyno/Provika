@@ -80,7 +80,9 @@ struct EvidenceDetailView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
             }
-            .padding()
+            .padding(.horizontal)
+            .padding(.top)
+            .padding(.bottom, 36)
         }
         .navigationTitle(record.id)
         .navigationBarTitleDisplayMode(.inline)
@@ -91,7 +93,9 @@ struct EvidenceDetailView: View {
             player?.pause()
         }
         .sheet(item: $exportedShareFile) { item in
-            EvidenceShareActivitySheet(activityItems: item.items)
+            EvidenceShareActivitySheet(activityItems: item.items) {
+                exportedShareFile = nil
+            }
         }
         .alert(
             ProvikaStrings.Localizable.Common.delete,
@@ -613,8 +617,8 @@ struct EvidenceDetailView: View {
 
     private func configureNonInterruptingPlaybackAudioIfIdle() {
         let audioSession = AVAudioSession.sharedInstance()
-        guard audioSession.category != .playAndRecord else { return }
-        try? audioSession.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? audioSession.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+        try? audioSession.setActive(true)
     }
 
     // MARK: - Exports
@@ -815,9 +819,14 @@ private struct ExportedShareItem: Identifiable {
 
 private struct EvidenceShareActivitySheet: UIViewControllerRepresentable {
     let activityItems: [Any]
+    var onComplete: () -> Void = {}
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in
+            onComplete()
+        }
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}

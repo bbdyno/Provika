@@ -1225,6 +1225,186 @@
         }
       }
     },
+    "camera.seal.couldNotStart": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording couldn't start. Check storage and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "録画を開始できませんでした。空き容量を確認して、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "녹화를 시작하지 못했습니다. 저장 공간을 확인하고 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "无法开始录制。请检查存储空间后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法開始錄製。請檢查儲存空間後重試。"
+          }
+        }
+      }
+    },
+    "camera.seal.nothingRecorded": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video was recorded. Record again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "動画が記録されませんでした。もう一度録画してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "영상이 기록되지 않았습니다. 다시 녹화하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "没有录到视频。请重新录制。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有錄到影片。請重新錄製。"
+          }
+        }
+      }
+    },
+    "camera.seal.originalKept": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The video couldn't be saved as evidence. The original was kept. Try again in the gallery."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "動画を証拠として保存できませんでした。元の動画は残っています。ギャラリーでもう一度保存してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "영상을 증거로 저장하지 못했습니다. 원본은 남아 있으니 갤러리에서 다시 저장하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "无法将视频保存为证据。原始视频已保留，请在图库中重新保存。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法將影片儲存為證據。原始影片已保留，請在圖庫中重新儲存。"
+          }
+        }
+      }
+    },
+    "camera.seal.saved": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video saved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "動画を保存しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "영상 저장 완료"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "视频已保存"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "影片已儲存"
+          }
+        }
+      }
+    },
+    "camera.seal.saving": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving video…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "動画を保存中…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "영상 저장 중…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "正在保存视频…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在儲存影片…"
+          }
+        }
+      }
+    },
     "common.cancel": {
       "comment": "zh-Hans translation is provisional and requires human approval.",
       "extractionState": "stale",
@@ -1909,6 +2089,42 @@
         }
       }
     },
+    "gallery.detail.signature.pending": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signature check pending"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "署名の確認待ち"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "서명 확인 대기 중"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "等待签名检查"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待簽章檢查"
+          }
+        }
+      }
+    },
     "gallery.empty.message": {
       "comment": "zh-Hans translation is provisional and requires human approval.",
       "extractionState": "stale",
@@ -1977,6 +2193,150 @@
           "stringUnit": {
             "state": "translated",
             "value": "尚無錄影"
+          }
+        }
+      }
+    },
+    "gallery.empty.dateMessage": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a date with a dot, or show all dates."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点の付いた日付を選ぶか、すべての日付を表示してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "점이 표시된 날짜를 고르거나 전체 날짜를 보세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "请选择带圆点的日期，或显示全部日期。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請選擇帶圓點的日期，或顯示全部日期。"
+          }
+        }
+      }
+    },
+    "gallery.empty.dateTitle": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing recorded on this date"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この日の記録はありません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 날짜에는 기록이 없습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "该日期没有记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "該日期沒有記錄"
+          }
+        }
+      }
+    },
+    "gallery.empty.searchMessage": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try a different search or filter."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検索語やフィルタを変えてみてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "검색어나 필터를 바꿔 보세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "请尝试更改搜索词或筛选条件。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請嘗試更改搜尋字詞或篩選條件。"
+          }
+        }
+      }
+    },
+    "gallery.empty.searchTitle": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching records"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "条件に合う記録がありません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "조건에 맞는 기록이 없습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "没有符合条件的记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有符合條件的記錄"
           }
         }
       }
@@ -2625,6 +2985,402 @@
           "stringUnit": {
             "state": "translated",
             "value": "資料包完整性驗證通過"
+          }
+        }
+      }
+    },
+    "gallery.calendar.collapse": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show week"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "週表示にする"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "주간으로 접기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "收起为周视图"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收合為週檢視"
+          }
+        }
+      }
+    },
+    "gallery.calendar.expand": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show month"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "月表示にする"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "월간 달력 펼치기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "展开月历"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開月曆"
+          }
+        }
+      }
+    },
+    "gallery.calendar.hasRecords": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Has records"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記録あり"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기록 있음"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "有记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有記錄"
+          }
+        }
+      }
+    },
+    "gallery.calendar.nextWeek": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next week"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次の週"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다음 주"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "下一周"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一週"
+          }
+        }
+      }
+    },
+    "gallery.calendar.previousWeek": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous week"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前の週"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이전 주"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "上一周"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一週"
+          }
+        }
+      }
+    },
+    "gallery.recovery.banner": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Videos not finished saving: %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存が完了していない動画: %lld件"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장을 마치지 못한 영상 %lld개"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "未完成保存的视频：%lld 个"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未完成儲存的影片：%lld 部"
+          }
+        }
+      }
+    },
+    "gallery.recovery.deleteConfirm": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this original? This can't be undone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この元の動画を削除しますか？取り消すことはできません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 원본을 삭제하시겠습니까? 되돌릴 수 없습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "要删除此原始视频吗？此操作无法撤销。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要刪除此原始影片嗎？此操作無法復原。"
+          }
+        }
+      }
+    },
+    "gallery.recovery.explanation": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These originals were interrupted or couldn't be signed. If the capture time was kept, you can try saving again. Originals with an unknown time are not turned into evidence and can only be exported as files."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "録画が途中で途切れたか、署名できなかった元の動画です。撮影時刻の記録が残っていれば、もう一度保存できます。時刻が不明な動画は証拠にはせず、ファイルとしての書き出しのみ可能です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "녹화가 중간에 끊겼거나 서명하지 못한 원본입니다. 촬영 시각 기록이 남아 있으면 다시 저장할 수 있습니다. 시각을 알 수 없는 원본은 증거로 만들지 않으며, 파일로 내보낼 수만 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这些是录制中断或未能签名的原始视频。如果保留了拍摄时间记录，可以重新保存。时间未知的原始视频不会制作成证据，只能导出为文件。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這些是錄製中斷或未能簽章的原始影片。如果保留了拍攝時間記錄，可以重新儲存。時間不明的原始影片不會製作成證據，只能匯出為檔案。"
+          }
+        }
+      }
+    },
+    "gallery.recovery.retry": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try Saving Again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度保存"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 저장"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "重新保存"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新儲存"
+          }
+        }
+      }
+    },
+    "gallery.recovery.title": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unfinished Videos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存が完了していない動画"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장을 마치지 못한 영상"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "未完成保存的视频"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未完成儲存的影片"
+          }
+        }
+      }
+    },
+    "gallery.recovery.unknownTime": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capture time unknown"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撮影時刻が不明"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "촬영 시각을 알 수 없음"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "拍摄时间未知"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拍攝時間不明"
           }
         }
       }
@@ -4245,6 +5001,150 @@
           "stringUnit": {
             "state": "translated",
             "value": "Apple Watch"
+          }
+        }
+      }
+    },
+    "settings.quickCapture.guide.airPods.body": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On iOS 26 or later, press the stem of AirPods with the H2 chip to start or stop recording. In the Settings app, select your AirPods and choose a press type under Camera Remote. The camera screen must be open on iPhone, and the confirmation sound plays only in your AirPods. Not available in some countries and regions."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 26以降では、H2チップ搭載AirPodsの軸を押すと録画を開始または停止できます。設定アプリでAirPodsを選び、カメラリモコンで押し方を選択してください。iPhoneでカメラ画面を開いておく必要があり、確認音はAirPodsからのみ聞こえます。一部の国や地域では利用できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 26 이상에서 H2 칩이 있는 AirPods의 기둥을 누르면 녹화를 시작하거나 멈춥니다. 설정 앱에서 AirPods를 고르고 카메라 리모컨에서 누르기 방식을 정하세요. iPhone에서 카메라 화면이 열려 있어야 하며, 확인 소리는 AirPods로만 들립니다. 일부 국가와 지역에서는 사용할 수 없습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在 iOS 26 或更高版本中，按压配备 H2 芯片的 AirPods 耳机柄即可开始或停止录制。请在“设置”App 中选择 AirPods，并在相机遥控中选择按压方式。iPhone 上需打开相机画面，确认音仅通过 AirPods 播放。部分国家和地区不可用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 iOS 26 或以上版本中，按壓配備 H2 晶片的 AirPods 耳機柄即可開始或停止錄製。請在「設定」App 中選擇 AirPods，並在相機遙控中選擇按壓方式。iPhone 上需開啟相機畫面，確認音只會透過 AirPods 播放。部分國家和地區無法使用。"
+          }
+        }
+      }
+    },
+    "settings.quickCapture.guide.airPods.title": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AirPods"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AirPods"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AirPods"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "AirPods"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AirPods"
+          }
+        }
+      }
+    },
+    "settings.quickCapture.guide.carDisplay.body": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On iOS 26 or later, a Live Activity in CarPlay shows whether Provika is recording and when saving has finished. It is display only; you can't control recording from CarPlay. The camera screen must stay open on iPhone to record."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 26以降では、録画中かどうかと保存の完了が、ライブアクティビティとしてCarPlayに表示されます。表示のみで、CarPlayから録画は操作できません。録画するには、iPhoneでカメラ画面を開いておく必要があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 26 이상에서는 녹화 중인지, 저장이 끝났는지가 실시간 현황으로 CarPlay에 표시됩니다. 표시만 되며 CarPlay에서 녹화를 조작할 수는 없습니다. 녹화하려면 iPhone에 카메라 화면이 열려 있어야 합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在 iOS 26 或更高版本中，CarPlay 会以实时活动显示是否正在录制以及保存是否完成。仅供显示，无法在 CarPlay 中控制录制。录制时 iPhone 上需保持打开相机画面。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 iOS 26 或以上版本中，CarPlay 會以即時動態顯示是否正在錄製以及儲存是否完成。僅供顯示，無法在 CarPlay 中控制錄製。錄製時 iPhone 上需保持開啟相機畫面。"
+          }
+        }
+      }
+    },
+    "settings.quickCapture.guide.carDisplay.title": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay 화면"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "CarPlay"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay"
           }
         }
       }

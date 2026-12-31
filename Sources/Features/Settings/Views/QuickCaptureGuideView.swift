@@ -29,7 +29,11 @@ struct QuickCaptureGuideView: View {
             Item(id: "siri", systemImage: "mic.circle",
                  title: Strings.Siri.title, body: Strings.Siri.body),
             Item(id: "watch", systemImage: "applewatch",
-                 title: Strings.Watch.title, body: Strings.Watch.body)
+                 title: Strings.Watch.title, body: Strings.Watch.body),
+            Item(id: "airPods", systemImage: "airpods.pro",
+                 title: Strings.AirPods.title, body: Strings.AirPods.body),
+            Item(id: "carDisplay", systemImage: "car",
+                 title: Strings.CarDisplay.title, body: Strings.CarDisplay.body)
         ]
     }
 

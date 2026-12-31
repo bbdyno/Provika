@@ -200,12 +200,8 @@ struct LockedCaptureEvidenceSealer {
             let micAuth: VideoMicrophoneAuthorization = hasAudioTrack
                 ? .authorized
                 : CaptureService.mapMicrophoneAuthorization(micStatus)
-            let silentDecision: VideoSilentRecordingDecision = hasAudioTrack
-                ? .disallow
-                : .allowWhenMicrophoneDenied
-            let audioObservation = VideoAudioPermissionObservation(
-                microphoneAuthorization: micAuth,
-                silentRecordingDecision: silentDecision,
+            let audioObservation = VideoAudioPermissionPolicy.observation(
+                microphone: micAuth,
                 audioIncluded: hasAudioTrack
             )
 

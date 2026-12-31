@@ -31,7 +31,10 @@ final class WatchRemoteModel: NSObject {
     private(set) var lastRequestFailed = false
     private(set) var transientBanner: TransientBanner?
 
-    private let replyTimeout: Duration = .seconds(8)
+    // 폰은 카메라를 준비하고(최대 3초) 사진을 봉인한 뒤(최대 5초) 답한다. 전송 시간까지 더해 그보다 길게 기다린다.
+    private let replyTimeout: Duration = .seconds(12)
+    // 워치 앱이 막 켜진 직후에는 폰과 연결되기까지 잠시 걸린다.
+    private let connectionTimeout: Duration = .seconds(5)
     private var pendingRequest: UUID?
     private var bannerClearTask: Task<Void, Never>?
 
@@ -121,8 +124,9 @@ final class WatchRemoteModel: NSObject {
     func performShortcutCommand(_ command: RemoteCaptureCommand) async -> RemoteCaptureOutcome? {
         activate()
         let session = WCSession.default
-        let deadline = ContinuousClock.now + .seconds(2)
-        while session.activationState != .activated && ContinuousClock.now < deadline {
+        let deadline = ContinuousClock.now + connectionTimeout
+        while session.activationState != .activated || !session.isReachable,
+              ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
         guard session.activationState == .activated, session.isReachable else {
@@ -268,6 +272,7 @@ final class WatchRemoteModel: NSObject {
         case .stopped: device.play(.stop)
         case .photoCaptured: device.play(.success)
         case .bookmarked: device.play(.click)
+        case .saved: device.play(.success)
         case .failed: device.play(.failure)
         case .none: break
         }

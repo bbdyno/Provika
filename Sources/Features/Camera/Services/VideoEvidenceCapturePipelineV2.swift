@@ -41,8 +41,8 @@ enum VideoEvidenceCapturePipelineResultV2: Equatable {
 
 /// Ordered transaction: staging -> writer finalization -> playable/track
 /// validation -> atomic package move -> hash/claim/signing -> verifier ->
-/// derivative eligibility. Failure performs Task-owned staging cleanup; the
-/// finalizer owns private-package quarantine cleanup.
+/// derivative eligibility. 실패하면 만들다 만 패키지는 치우되 원본 영상은 받은 자리에
+/// 그대로 남긴다. 다시 봉인할지 지울지는 호출한 쪽이 정한다.
 final class VideoEvidenceCapturePipelineV2 {
     enum Stage: String, Equatable {
         case stagingPrepared
@@ -130,9 +130,15 @@ final class VideoEvidenceCapturePipelineV2 {
         var finalizedURL = input.stagedVideoURL
         var published = false
         defer {
-            try? fileManager.removeItem(at: input.stagedVideoURL)
-            if finalizedURL != input.stagedVideoURL { try? fileManager.removeItem(at: finalizedURL) }
-            if !published, !destinationExisted { try? fileManager.removeItem(at: destination) }
+            if !published, !destinationExisted {
+                let sealedOriginal = destination.appendingPathComponent(VideoEvidenceClaimV2.originalFileName)
+                if fileManager.fileExists(atPath: sealedOriginal.path) {
+                    try? fileManager.moveItem(at: sealedOriginal, to: input.stagedVideoURL)
+                }
+                if !fileManager.fileExists(atPath: sealedOriginal.path) {
+                    try? fileManager.removeItem(at: destination)
+                }
+            }
             stageLog.append(.cleanupCompleted)
         }
 

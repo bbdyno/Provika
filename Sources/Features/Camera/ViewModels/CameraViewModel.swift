@@ -35,6 +35,7 @@ final class CameraViewModel {
     var liveDetectedPlate: String?
     var bookmarkFeedbackVisible = false
     var sentinelTriggerBanner: String?
+    private(set) var sealState: VideoSealState = .idle
 
     let captureService = CaptureService()
     let autoSentinelService = AutoSentinelService()
@@ -58,17 +59,13 @@ final class CameraViewModel {
     private var bookmarkFeedbackTask: Task<Void, Never>?
     private var sentinelBannerTask: Task<Void, Never>?
     private var autoStopRecordingTask: Task<Void, Never>?
+    private var sealStateResetTask: Task<Void, Never>?
+    @ObservationIgnored private let recordingActivity = RecordingActivityController()
     @ObservationIgnored
     private nonisolated(unsafe) var settingsObserver: NSObjectProtocol?
 
     private(set) var photoEvidenceCoordinator: PhotoEvidenceVerticalSliceCoordinator?
     private(set) var activeAppPhysicalCaptureControl: ActiveAppPhysicalCaptureControl?
-
-    private static let isoFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
 
     deinit {
         if let settingsObserver {
@@ -87,6 +84,10 @@ final class CameraViewModel {
 
         captureService.onVideoEvidenceCaptured = { [weak self] packageDirectory, claim in
             self?.persistVideoEvidenceRecord(packageDirectory: packageDirectory, claim: claim)
+        }
+
+        captureService.onSealStateChanged = { [weak self] state in
+            MainActor.assumeIsolated { self?.handleSealStateChange(state) }
         }
 
         let sentinel = autoSentinelService
@@ -133,6 +134,7 @@ final class CameraViewModel {
 
         let physicalControl = ActiveAppPhysicalCaptureControl(
             isBusy: { [weak self] in self?.photoEvidenceCoordinator?.state == .capturing },
+            isRecordingConfirmed: { [weak self] in self?.isRecording == true },
             capturePhoto: { [weak self] in self?.capturePhotoDirect() },
             startVideo: { [weak self] in self?.startRecording() },
             stopVideo: { [weak self] in self?.stopRecording() }
@@ -273,13 +275,60 @@ final class CameraViewModel {
     }
 
     func remoteSnapshot(isActive: Bool) -> RemoteCaptureSnapshot {
-        guard isActive, cameraPermissionGranted, captureService.isSessionRunning else { return .unavailable }
+        guard isActive, cameraPermissionGranted, captureService.isSessionRunning else {
+            var snapshot = RemoteCaptureSnapshot.unavailable
+            snapshot.saveState = remoteSaveState
+            return snapshot
+        }
         return RemoteCaptureSnapshot(
             available: true,
             recording: isRecording,
             startedAt: isRecording ? captureService.recordingStartTime : nil,
-            preRollSeconds: isRecording ? 0 : captureService.preRollSeconds
+            preRollSeconds: isRecording ? 0 : captureService.preRollSeconds,
+            saveState: remoteSaveState
         )
+    }
+
+    var remoteSaveState: RemoteCaptureSaveState {
+        switch sealState {
+        case .idle: .none
+        case .sealing: .saving
+        case .saved: .saved
+        case .failed: .failed
+        }
+    }
+
+    /// 저장 완료 표시는 잠시 뒤 거두고, 실패는 사용자가 확인하거나 새로 녹화할 때까지 남긴다.
+    func handleSealStateChange(_ state: VideoSealState) {
+        // 이전 영상을 봉인하는 사이 새 녹화가 시작됐으면 성공 표시로 새 녹화 상태를 덮지 않는다.
+        if isRecording, state == .saved { return }
+        sealStateResetTask?.cancel()
+        sealState = state
+        RemoteCaptureControl.shared.updateSaveState(remoteSaveState)
+        if !isRecording { recordingActivity.update(for: state) }
+
+        switch state {
+        case .saved:
+            sealStateResetTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                self?.clearSealState()
+            }
+        case .failed:
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            // 시작하지 못한 경우 버튼 상태가 "녹화 중"에 머물지 않게 맞춘다.
+            activeAppPhysicalCaptureControl?.syncRecordingState(isRecording)
+            PendingVideoRecoveryStore.shared.refresh()
+            checkLowStorageSpace()
+        case .idle, .sealing:
+            break
+        }
+    }
+
+    func clearSealState() {
+        sealStateResetTask?.cancel()
+        sealState = .idle
+        RemoteCaptureControl.shared.updateSaveState(.none)
     }
 
     func checkCameraPermission() {
@@ -314,6 +363,10 @@ final class CameraViewModel {
     }
 
     func syncPhysicalCaptureRecordingState() {
+        if isRecording {
+            clearSealState()
+            recordingActivity.start(at: captureService.recordingStartTime ?? Date())
+        }
         activeAppPhysicalCaptureControl?.syncRecordingState(isRecording)
         updateScreenIdleTimerPolicy()
     }
@@ -570,28 +623,14 @@ final class CameraViewModel {
         checkLowStorageSpace()
 
         guard let modelContext else { return }
-        let recordID = "video-package:\(claim.packageID.uuidString.lowercased())"
-        let capturedAt = Self.isoFormatter.date(from: claim.capture.deviceTimeUTC) ?? Date()
-        let durationSeconds = Double(claim.videoTrack.durationMilliseconds) / 1_000.0
-
-        let record = EvidenceRecord(
-            id: recordID,
-            schemaVersion: 2,
-            capturedAt: capturedAt,
-            evidenceKindRawValue: EvidenceKind.videoEvidence.rawValue,
-            verificationStateRawValue: EvidenceVerificationState.verified.rawValue,
-            packagePath: packageDirectory.path,
-            contentHash: claim.media.sha256,
-            duration: durationSeconds >= 0 ? durationSeconds : nil,
-            startLatitude: claim.location?.lat,
-            startLongitude: claim.location?.lng,
-            userNote: claim.context?.note
-        )
-
-        modelContext.insert(record)
+        guard let record = EvidenceRecordIndexer.insertIfMissing(
+            videoClaim: claim,
+            packageDirectory: packageDirectory,
+            in: modelContext
+        ) else { return }
         do {
             try modelContext.save()
-            logger.info("영상 증거 V2 저장 완료: \(recordID, privacy: .public)")
+            logger.info("영상 증거 V2 저장 완료: \(record.id, privacy: .public)")
         } catch {
             modelContext.delete(record)
             logger.error("영상 증거 V2 DB 저장 실패: \(error.localizedDescription)")

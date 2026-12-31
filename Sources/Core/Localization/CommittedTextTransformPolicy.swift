@@ -73,6 +73,13 @@ enum ProvikaStrings {
                 static var stop: String { value("camera.record.stop") }
             }
             enum Recording { static var indicator: String { value("camera.recording.indicator") } }
+            enum Seal {
+                static var couldNotStart: String { value("camera.seal.couldNotStart") }
+                static var nothingRecorded: String { value("camera.seal.nothingRecorded") }
+                static var originalKept: String { value("camera.seal.originalKept") }
+                static var saved: String { value("camera.seal.saved") }
+                static var saving: String { value("camera.seal.saving") }
+            }
             enum Sentinel {
                 static var active: String { value("camera.sentinel.active") }
                 static var label: String { value("camera.sentinel.label") }
@@ -107,7 +114,18 @@ enum ProvikaStrings {
         enum Gallery {
             static var title: String { value("gallery.title") }
             enum DatePicker { static var label: String { value("gallery.datePicker.label") } }
+            enum Calendar {
+                static var collapse: String { value("gallery.calendar.collapse") }
+                static var expand: String { value("gallery.calendar.expand") }
+                static var hasRecords: String { value("gallery.calendar.hasRecords") }
+                static var nextWeek: String { value("gallery.calendar.nextWeek") }
+                static var previousWeek: String { value("gallery.calendar.previousWeek") }
+            }
             enum Empty {
+                static var dateMessage: String { value("gallery.empty.dateMessage") }
+                static var dateTitle: String { value("gallery.empty.dateTitle") }
+                static var searchMessage: String { value("gallery.empty.searchMessage") }
+                static var searchTitle: String { value("gallery.empty.searchTitle") }
                 static var message: String { value("gallery.empty.message") }
                 static var title: String { value("gallery.empty.title") }
             }
@@ -128,6 +146,16 @@ enum ProvikaStrings {
                 static var hint: String { value("gallery.recording.accessibility.hint") }
                 static var label: String { value("gallery.recording.accessibility.label") }
             } }
+            enum Recovery {
+                static func banner(_ count: Int) -> String {
+                    String(format: value("gallery.recovery.banner"), count)
+                }
+                static var deleteConfirm: String { value("gallery.recovery.deleteConfirm") }
+                static var explanation: String { value("gallery.recovery.explanation") }
+                static var retry: String { value("gallery.recovery.retry") }
+                static var title: String { value("gallery.recovery.title") }
+                static var unknownTime: String { value("gallery.recovery.unknownTime") }
+            }
             enum Search {
                 static var placeholder: String { value("gallery.search.placeholder") }
             }
@@ -152,6 +180,7 @@ enum ProvikaStrings {
                 enum Delete { static var confirm: String { value("gallery.detail.delete.confirm") } }
                 enum Signature {
                     static var invalid: String { value("gallery.detail.signature.invalid") }
+                    static var pending: String { value("gallery.detail.signature.pending") }
                     static var valid: String { value("gallery.detail.signature.valid") }
                 }
             }
@@ -189,6 +218,14 @@ enum ProvikaStrings {
                     enum ActionButton {
                         static var body: String { value("settings.quickCapture.guide.actionButton.body") }
                         static var title: String { value("settings.quickCapture.guide.actionButton.title") }
+                    }
+                    enum AirPods {
+                        static var body: String { value("settings.quickCapture.guide.airPods.body") }
+                        static var title: String { value("settings.quickCapture.guide.airPods.title") }
+                    }
+                    enum CarDisplay {
+                        static var body: String { value("settings.quickCapture.guide.carDisplay.body") }
+                        static var title: String { value("settings.quickCapture.guide.carDisplay.title") }
                     }
                     enum CameraControl {
                         static var body: String { value("settings.quickCapture.guide.cameraControl.body") }
