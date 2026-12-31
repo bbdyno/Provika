@@ -32,6 +32,14 @@ enum RemoteCaptureOutcome: String, Sendable {
     case failed
 }
 
+// 정지한 영상이 증거로 저장되기까지의 상태. 녹화가 멈춘 것과 저장이 끝난 것은 다르다.
+enum RemoteCaptureSaveState: String, Sendable {
+    case none
+    case saving
+    case saved
+    case failed
+}
+
 struct RemoteCaptureSnapshot: Equatable, Sendable {
     // 폰에서 카메라 세션이 준비되어 명령을 받을 수 있는지.
     var available: Bool
@@ -39,6 +47,7 @@ struct RemoteCaptureSnapshot: Equatable, Sendable {
     var startedAt: Date?
     // 현재 확보된 선녹화 버퍼 길이(초). 0이면 선녹화 꺼짐 또는 아직 미확보.
     var preRollSeconds: Int = 0
+    var saveState: RemoteCaptureSaveState = .none
 
     static let unavailable = RemoteCaptureSnapshot(available: false, recording: false, startedAt: nil, preRollSeconds: 0)
 }
@@ -51,6 +60,7 @@ enum RemoteCaptureMessage {
     static let recordingKey = "recording"
     static let startedAtKey = "startedAt"
     static let preRollSecondsKey = "preRollSeconds"
+    static let saveStateKey = "saveState"
 
     static func encode(_ command: RemoteCaptureCommand) -> [String: Any] {
         [commandKey: command.rawValue]
@@ -69,6 +79,9 @@ enum RemoteCaptureMessage {
         if let startedAt = snapshot.startedAt {
             message[startedAtKey] = startedAt.timeIntervalSince1970
         }
+        if snapshot.saveState != .none {
+            message[saveStateKey] = snapshot.saveState.rawValue
+        }
         if let outcome {
             message[outcomeKey] = outcome.rawValue
         }
@@ -84,7 +97,9 @@ enum RemoteCaptureMessage {
             available: available,
             recording: recording,
             startedAt: startedAt,
-            preRollSeconds: preRollSeconds
+            preRollSeconds: preRollSeconds,
+            // 이 값을 모르는 예전 앱과 연결돼도 나머지 상태는 그대로 쓴다.
+            saveState: (message[saveStateKey] as? String).flatMap(RemoteCaptureSaveState.init(rawValue:)) ?? .none
         )
     }
 
@@ -99,6 +114,7 @@ enum RemoteCaptureFeedback: Equatable, Sendable {
     case stopped
     case photoCaptured
     case bookmarked
+    case saved
     case failed
     case none
 
@@ -121,6 +137,13 @@ enum RemoteCaptureFeedback: Equatable, Sendable {
         }
         if let previous, previous.recording != next.recording {
             return next.recording ? .started : .stopped
+        }
+        if let previous, previous.saveState != next.saveState {
+            switch next.saveState {
+            case .saved: return .saved
+            case .failed: return .failed
+            case .none, .saving: break
+            }
         }
         // 워치 화면이 낡아 이미 원하는 상태였던 경우에도, 사용자가 누른 결과는 확인해 준다.
         switch outcome {

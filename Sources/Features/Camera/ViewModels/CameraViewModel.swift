@@ -273,13 +273,27 @@ final class CameraViewModel {
     }
 
     func remoteSnapshot(isActive: Bool) -> RemoteCaptureSnapshot {
-        guard isActive, cameraPermissionGranted, captureService.isSessionRunning else { return .unavailable }
+        guard isActive, cameraPermissionGranted, captureService.isSessionRunning else {
+            var snapshot = RemoteCaptureSnapshot.unavailable
+            snapshot.saveState = remoteSaveState
+            return snapshot
+        }
         return RemoteCaptureSnapshot(
             available: true,
             recording: isRecording,
             startedAt: isRecording ? captureService.recordingStartTime : nil,
-            preRollSeconds: isRecording ? 0 : captureService.preRollSeconds
+            preRollSeconds: isRecording ? 0 : captureService.preRollSeconds,
+            saveState: remoteSaveState
         )
+    }
+
+    var remoteSaveState: RemoteCaptureSaveState {
+        switch sealState {
+        case .idle: .none
+        case .sealing: .saving
+        case .saved: .saved
+        case .failed: .failed
+        }
     }
 
     /// 저장 완료 표시는 잠시 뒤 거두고, 실패는 사용자가 확인하거나 새로 녹화할 때까지 남긴다.
@@ -288,6 +302,7 @@ final class CameraViewModel {
         if isRecording, state == .saved { return }
         sealStateResetTask?.cancel()
         sealState = state
+        RemoteCaptureControl.shared.updateSaveState(remoteSaveState)
 
         switch state {
         case .saved:
@@ -310,6 +325,7 @@ final class CameraViewModel {
     func clearSealState() {
         sealStateResetTask?.cancel()
         sealState = .idle
+        RemoteCaptureControl.shared.updateSaveState(.none)
     }
 
     func checkCameraPermission() {

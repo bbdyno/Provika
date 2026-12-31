@@ -5,6 +5,20 @@
 
 import AppIntents
 
+/// 폰이 확인해 준 결과를 그대로 말로 돌려준다. 확인을 받지 못했으면 성공으로 말하지 않는다.
+enum WatchCommandResult {
+    static func message(for outcome: RemoteCaptureOutcome?) -> LocalizedStringResource {
+        switch outcome {
+        case .started, .alreadyRecording: "watch.status.recording"
+        case .stopped, .notRecording: "watch.result.stopped"
+        case .photoCaptured: "watch.status.photoSaved"
+        case .bookmarked: "watch.status.bookmarked"
+        case .unavailable: "watch.result.unavailable"
+        case .busy, .failed, nil: "watch.status.failed"
+        }
+    }
+}
+
 struct WatchStartRecordingIntent: AppIntent {
     static var title: LocalizedStringResource = "watch.action.start"
     static var openAppWhenRun: Bool = true
@@ -12,22 +26,22 @@ struct WatchStartRecordingIntent: AppIntent {
     init() {}
 
     @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = await WatchRemoteModel.shared.performShortcutCommand(.start)
-        return .result()
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await WatchRemoteModel.shared.performShortcutCommand(.start)
+        return .result(dialog: IntentDialog(WatchCommandResult.message(for: outcome)))
     }
 }
 
 struct WatchStopRecordingIntent: AppIntent {
     static var title: LocalizedStringResource = "watch.action.stop"
-    static var openAppWhenRun: Bool = false
+    static var openAppWhenRun: Bool = true
 
     init() {}
 
     @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = await WatchRemoteModel.shared.performShortcutCommand(.stop)
-        return .result()
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await WatchRemoteModel.shared.performShortcutCommand(.stop)
+        return .result(dialog: IntentDialog(WatchCommandResult.message(for: outcome)))
     }
 }
 
@@ -38,9 +52,9 @@ struct WatchCapturePhotoIntent: AppIntent {
     init() {}
 
     @MainActor
-    func perform() async throws -> some IntentResult {
-        _ = await WatchRemoteModel.shared.performShortcutCommand(.photo)
-        return .result()
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await WatchRemoteModel.shared.performShortcutCommand(.photo)
+        return .result(dialog: IntentDialog(WatchCommandResult.message(for: outcome)))
     }
 }
 

@@ -46,7 +46,7 @@ final class LocalizationFoundationTests: XCTestCase {
         XCTAssertEqual(try loadCatalog("Resources/Widgets/Localizable.xcstrings").strings.count, 10)
         XCTAssertEqual(try loadCatalog("Resources/EvidenceReport.xcstrings").strings.count, 5)
         // 워치 리모컨: 동작 4 + 상태 10
-        XCTAssertEqual(try loadCatalog("Resources/Watch/Localizable.xcstrings").strings.count, 14)
+        XCTAssertEqual(try loadCatalog("Resources/Watch/Localizable.xcstrings").strings.count, 19)
     }
 
     func testPermissionDescriptionsAreFrozen() throws {

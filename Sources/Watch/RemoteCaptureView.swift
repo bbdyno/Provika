@@ -96,8 +96,27 @@ struct RemoteCaptureView: View {
     }
 
     @ViewBuilder
+    private func saveStatus(_ state: RemoteCaptureSaveState) -> some View {
+        switch state {
+        case .none:
+            EmptyView()
+        case .saving:
+            Text("watch.status.saving")
+                .foregroundStyle(.secondary)
+        case .saved:
+            Text("watch.status.saved")
+                .foregroundStyle(.green)
+        case .failed:
+            Text("watch.status.saveFailed")
+                .foregroundStyle(.yellow)
+        }
+    }
+
+    @ViewBuilder
     private var connectedStatus: some View {
-        if let snapshot = model.snapshot, snapshot.available {
+        if let snapshot = model.snapshot, !snapshot.recording, snapshot.saveState != .none {
+            saveStatus(snapshot.saveState)
+        } else if let snapshot = model.snapshot, snapshot.available {
             if snapshot.recording {
                 HStack(spacing: 4) {
                     Circle()

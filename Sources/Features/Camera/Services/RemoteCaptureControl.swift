@@ -48,6 +48,13 @@ final class RemoteCaptureControl {
         onSnapshotChange?(snapshot)
     }
 
+    /// 화면이 그려지지 않는 백그라운드에서도 저장 결과가 워치에 전달되도록 저장 상태만 따로 바꾼다.
+    func updateSaveState(_ saveState: RemoteCaptureSaveState) {
+        var next = snapshot
+        next.saveState = saveState
+        update(next)
+    }
+
     func perform(_ command: RemoteCaptureCommand, from source: CaptureCommandSource) async -> RemoteCaptureOutcome? {
         switch command {
         case .status:

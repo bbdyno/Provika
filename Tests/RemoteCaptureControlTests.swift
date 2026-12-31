@@ -112,6 +112,32 @@ final class RemoteCaptureControlTests: XCTestCase {
         XCTAssertNil(RemoteCaptureMessage.snapshot(from: ["recording": true]))
     }
 
+    func testSaveStateTravelsWithTheSnapshotAndOldPeersIgnoreIt() {
+        let control = makeControl()
+        control.update(idle)
+        control.updateSaveState(.saving)
+        XCTAssertTrue(control.snapshot.available)
+
+        let message = RemoteCaptureMessage.encode(control.snapshot)
+        XCTAssertEqual(RemoteCaptureMessage.snapshot(from: message)?.saveState, .saving)
+        XCTAssertNil(RemoteCaptureMessage.encode(idle)[RemoteCaptureMessage.saveStateKey])
+        XCTAssertEqual(
+            RemoteCaptureMessage.snapshot(from: ["available": true, "recording": false, "saveState": "later"])?.saveState,
+            RemoteCaptureSaveState.none
+        )
+    }
+
+    func testWatchConfirmsSavingSeparatelyFromStopping() {
+        var saving = idle; saving.saveState = .saving
+        var saved = idle; saved.saveState = .saved
+        var failed = idle; failed.saveState = .failed
+        XCTAssertEqual(RemoteCaptureFeedback.resolve(previous: recording, next: saving, outcome: .stopped), .stopped)
+        XCTAssertEqual(RemoteCaptureFeedback.resolve(previous: saving, next: saved, outcome: nil), .saved)
+        XCTAssertEqual(RemoteCaptureFeedback.resolve(previous: saving, next: failed, outcome: nil), .failed)
+        XCTAssertEqual(RemoteCaptureFeedback.resolve(previous: saved, next: idle, outcome: nil), .none)
+        XCTAssertEqual(RemoteCaptureFeedback.resolve(previous: nil, next: saved, outcome: nil), .none)
+    }
+
     func testWatchFeedbackFollowsConfirmedStateNotTheButtonPress() {
         // 연결 직후 처음 받은 상태에는 울리지 않는다.
         XCTAssertEqual(RemoteCaptureFeedback.resolve(previous: nil, next: recording, outcome: nil), .none)
