@@ -64,12 +64,6 @@ final class CameraViewModel {
     private(set) var photoEvidenceCoordinator: PhotoEvidenceVerticalSliceCoordinator?
     private(set) var activeAppPhysicalCaptureControl: ActiveAppPhysicalCaptureControl?
 
-    private static let isoFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
     deinit {
         if let settingsObserver {
             NotificationCenter.default.removeObserver(settingsObserver)
@@ -570,28 +564,14 @@ final class CameraViewModel {
         checkLowStorageSpace()
 
         guard let modelContext else { return }
-        let recordID = "video-package:\(claim.packageID.uuidString.lowercased())"
-        let capturedAt = Self.isoFormatter.date(from: claim.capture.deviceTimeUTC) ?? Date()
-        let durationSeconds = Double(claim.videoTrack.durationMilliseconds) / 1_000.0
-
-        let record = EvidenceRecord(
-            id: recordID,
-            schemaVersion: 2,
-            capturedAt: capturedAt,
-            evidenceKindRawValue: EvidenceKind.videoEvidence.rawValue,
-            verificationStateRawValue: EvidenceVerificationState.verified.rawValue,
-            packagePath: packageDirectory.path,
-            contentHash: claim.media.sha256,
-            duration: durationSeconds >= 0 ? durationSeconds : nil,
-            startLatitude: claim.location?.lat,
-            startLongitude: claim.location?.lng,
-            userNote: claim.context?.note
-        )
-
-        modelContext.insert(record)
+        guard let record = EvidenceRecordIndexer.insertIfMissing(
+            videoClaim: claim,
+            packageDirectory: packageDirectory,
+            in: modelContext
+        ) else { return }
         do {
             try modelContext.save()
-            logger.info("영상 증거 V2 저장 완료: \(recordID, privacy: .public)")
+            logger.info("영상 증거 V2 저장 완료: \(record.id, privacy: .public)")
         } catch {
             modelContext.delete(record)
             logger.error("영상 증거 V2 DB 저장 실패: \(error.localizedDescription)")

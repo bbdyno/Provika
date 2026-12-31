@@ -10,11 +10,17 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct GalleryView: View {
+    var isActiveTab: Bool = true
+
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \EvidenceRecord.capturedAt, order: .reverse) private var records: [EvidenceRecord]
     @State private var viewModel = GalleryViewModel()
+    @State private var navigationPath: [String] = []
     @State private var selectedDate = Date()
-    @State private var filterAllDates = true
+    @State private var filterAllDates = false
+    @State private var didInitializeDateSelection = false
+    @State private var lastNewestCapturedAt: Date?
+    @AppStorage("galleryCalendarExpanded") private var isCalendarExpanded = false
     @State private var kindFilter: GalleryViewModel.KindFilter = .all
     @State private var unreportedOnly = false
     @State private var searchText = ""
@@ -25,58 +31,79 @@ struct GalleryView: View {
     @State private var showExternalZipImporter = false
     @State private var externalVerificationMessage: String?
     @State private var externalVerificationPassed = false
-    #if DEBUG
-    @State private var showScreenshotDetail = ScreenshotFixtures.requestedScreen == .detail
-    #endif
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                filterBar
-                    .padding(.vertical, 8)
+        let allItems = displayedRecords
+        let recordedDays = viewModel.recordedCalendarDays(from: allItems)
+        let filteredRecords = viewModel.filterEvidenceRecords(
+            allItems,
+            allDates: filterAllDates || isSearching,
+            selectedDate: selectedDate,
+            kindFilter: kindFilter,
+            unreportedOnly: unreportedOnly,
+            searchQuery: searchText,
+            assistSearchTokens: assistSearchIndex
+        )
 
-                if !filterAllDates {
-                    DatePicker(
-                        ProvikaStrings.Localizable.Gallery.DatePicker.label,
-                        selection: $selectedDate,
-                        displayedComponents: .date
-                    )
-                    .datePickerStyle(.graphical)
-                    .padding(.horizontal)
-                    .tint(.red)
-                    .accessibilityLabel(ProvikaStrings.Localizable.Gallery.DatePicker.label)
-                    .accessibilityIdentifier("galleryDatePicker")
+        NavigationStack(path: $navigationPath) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    // 검색은 모든 날짜를 대상으로 하므로, 검색 중에는 날짜 선택을 보여 주지 않는다.
+                    if !isSearching {
+                        calendarSection(recordedDays: recordedDays)
+                    }
+
+                    filterBar
+                        .padding(.vertical, 10)
+
+                    Divider()
+
+                    if filteredRecords.isEmpty {
+                        emptyView(hasAnyRecord: !allItems.isEmpty)
+                    } else {
+                        evidenceGrid(filteredRecords)
+                    }
                 }
-
-                Divider()
-
-                let filteredRecords = viewModel.filterEvidenceRecords(
-                    displayedRecords,
-                    allDates: filterAllDates,
-                    selectedDate: selectedDate,
-                    kindFilter: kindFilter,
-                    unreportedOnly: unreportedOnly,
-                    searchQuery: searchText,
-                    assistSearchTokens: assistSearchIndex
-                )
-
-                if filteredRecords.isEmpty {
-                    emptyView
-                } else {
-                    evidenceGrid(filteredRecords)
-                }
+                .padding(.bottom, 24)
             }
             .navigationTitle(ProvikaStrings.Localizable.Gallery.title)
+            .navigationBarTitleDisplayMode(.large)
             .searchable(
                 text: $searchText,
-                placement: .navigationBarDrawer(displayMode: .always),
+                placement: .navigationBarDrawer(displayMode: .automatic),
                 prompt: Text(ProvikaStrings.Localizable.Gallery.Search.placeholder)
             )
+            .navigationDestination(for: String.self) { recordID in
+                if let record = allItems.first(where: { $0.id == recordID }) {
+                    EvidenceDetailView(record: record)
+                }
+            }
             .onAppear {
-                refreshAssistSearchIndex()
+                handleGalleryActivated()
+                #if DEBUG
+                if ScreenshotFixtures.requestedScreen == .detail,
+                   navigationPath.isEmpty {
+                    navigationPath = [ScreenshotFixtures.primaryEvidenceRecord.id]
+                }
+                #endif
+            }
+            .onChange(of: isActiveTab) { _, active in
+                if active {
+                    handleGalleryActivated()
+                } else if isSelectionMode {
+                    exitSelectionMode()
+                }
+            }
+            // 화면에서 사라진 항목이 선택된 채 남아 함께 지워지지 않도록, 보이는 목록이 바뀌면 선택을 비운다.
+            .onChange(of: filterSignature) { _, _ in
+                selectedIDs.removeAll()
             }
             .onChange(of: records.count) { _, _ in
-                refreshAssistSearchIndex()
+                syncSelectionForIncomingRecords()
+                refreshAssistSearchIndex(includeDelayedFollowUp: true)
+                Task {
+                    await viewModel.verifyUnverifiedRecords(records, in: modelContext)
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -102,6 +129,7 @@ struct GalleryView: View {
                         Button(ProvikaStrings.Localizable.Common.select) {
                             isSelectionMode = true
                         }
+                        .disabled(filteredRecords.isEmpty)
                     }
                 }
             }
@@ -135,7 +163,7 @@ struct GalleryView: View {
             ) {
                 Button(ProvikaStrings.Localizable.Common.cancel, role: .cancel) {}
                 Button(ProvikaStrings.Localizable.Common.delete, role: .destructive) {
-                    deleteSelected()
+                    deleteSelected(visible: filteredRecords)
                 }
             } message: {
                 Text(ProvikaStrings.Localizable.Gallery.Detail.Delete.confirm)
@@ -157,11 +185,6 @@ struct GalleryView: View {
                     Text(externalVerificationMessage)
                 }
             }
-            #if DEBUG
-            .navigationDestination(isPresented: $showScreenshotDetail) {
-                EvidenceDetailView(record: ScreenshotFixtures.primaryEvidenceRecord)
-            }
-            #endif
         }
     }
 
@@ -172,6 +195,74 @@ struct GalleryView: View {
         }
         #endif
         return records
+    }
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private struct FilterSignature: Equatable {
+        let date: Date
+        let allDates: Bool
+        let kind: GalleryViewModel.KindFilter
+        let unreportedOnly: Bool
+        let search: String
+    }
+
+    private var filterSignature: FilterSignature {
+        FilterSignature(
+            date: selectedDate,
+            allDates: filterAllDates,
+            kind: kindFilter,
+            unreportedOnly: unreportedOnly,
+            search: searchText
+        )
+    }
+
+    @ViewBuilder
+    private func calendarSection(recordedDays: Set<EvidenceCalendarDay>) -> some View {
+        VStack(spacing: 0) {
+            if isCalendarExpanded {
+                EvidenceCalendarView(
+                    recordedDays: recordedDays,
+                    selectedDate: selectedDate,
+                    isAllDatesSelected: filterAllDates,
+                    onSelectDate: selectDate,
+                    onClearSelection: { filterAllDates = true }
+                )
+            } else {
+                EvidenceWeekStripView(
+                    recordedDays: recordedDays,
+                    selectedDate: selectedDate,
+                    isAllDatesSelected: filterAllDates,
+                    onSelectDate: selectDate
+                )
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { isCalendarExpanded.toggle() }
+            } label: {
+                Label(
+                    isCalendarExpanded
+                        ? ProvikaStrings.Localizable.Gallery.Calendar.collapse
+                        : ProvikaStrings.Localizable.Gallery.Calendar.expand,
+                    systemImage: isCalendarExpanded ? "chevron.up" : "chevron.down"
+                )
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("galleryCalendarToggle")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+    }
+
+    private func selectDate(_ date: Date) {
+        selectedDate = date
+        filterAllDates = false
     }
 
     private var filterBar: some View {
@@ -209,7 +300,7 @@ struct GalleryView: View {
                     unreportedOnly.toggle()
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 16)
         }
     }
 
@@ -239,74 +330,90 @@ struct GalleryView: View {
         )
     }
 
-    private var emptyView: some View {
-        VStack(spacing: 12) {
-            Spacer()
-            Image(systemName: "video.slash")
-                .font(.system(size: 50))
+    private func emptyView(hasAnyRecord: Bool) -> some View {
+        let reason = GalleryViewModel.EmptyReason.resolve(
+            hasAnyRecord: hasAnyRecord,
+            isSearching: isSearching,
+            hasKindFilter: kindFilter != .all || unreportedOnly
+        )
+        return VStack(spacing: 12) {
+            Image(systemName: reason.systemImage)
+                .font(.largeTitle)
+                .imageScale(.large)
                 .foregroundStyle(.secondary)
-            Text(ProvikaStrings.Localizable.Gallery.Empty.title)
+            Text(reason.title)
                 .font(.headline)
                 .foregroundStyle(.secondary)
-            Text(ProvikaStrings.Localizable.Gallery.Empty.message)
+            Text(reason.message)
                 .font(.subheadline)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
-            Spacer()
+            if reason == .noneOnDate {
+                Button(ProvikaStrings.Localizable.Gallery.Filter.allDates) {
+                    filterAllDates = true
+                }
+                .buttonStyle(.bordered)
+            }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
     }
 
     private func evidenceGrid(_ items: [EvidenceRecord]) -> some View {
-        ScrollView {
-            LazyVGrid(columns: [
-                GridItem(.flexible(), spacing: 8),
-                GridItem(.flexible(), spacing: 8)
-            ], spacing: 8) {
-                ForEach(items, id: \.id) { record in
-                    if isSelectionMode {
-                        selectableThumbnail(record)
-                    } else {
-                        NavigationLink(destination: EvidenceDetailView(record: record)) {
-                            EvidenceThumbnailView(record: record)
-                        }
-                        .buttonStyle(.plain)
+        LazyVGrid(columns: [
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10)
+        ], spacing: 10) {
+            ForEach(items, id: \.id) { record in
+                if isSelectionMode {
+                    selectableThumbnail(record)
+                } else {
+                    NavigationLink(value: record.id) {
+                        EvidenceThumbnailView(record: record)
                     }
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(8)
         }
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
     }
 
     private func selectableThumbnail(_ record: EvidenceRecord) -> some View {
         let isSelected = selectedIDs.contains(record.id)
-        return EvidenceThumbnailView(record: record)
-            .overlay(alignment: .topLeading) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(isSelected ? .blue : .white)
-                    .shadow(radius: 2)
-                    .padding(8)
-            }
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(.blue, lineWidth: 3)
+        return Button {
+            toggleSelection(record.id)
+        } label: {
+            EvidenceThumbnailView(record: record)
+                .overlay(alignment: .topLeading) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? .red : .white)
+                        .shadow(radius: 2)
+                        .padding(8)
+                        .allowsHitTesting(false)
                 }
-            }
-            .opacity(isSelected ? 0.8 : 1.0)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(ProvikaStrings.Localizable.Gallery.Recording.Accessibility.label)
-            .accessibilityHint(ProvikaStrings.Localizable.Gallery.Recording.Accessibility.hint)
-            .accessibilityValue(
-                isSelected
-                    ? ProvikaStrings.Localizable.Gallery.Selection.selected
-                    : ProvikaStrings.Localizable.Gallery.Selection.notSelected
-            )
-            .accessibilityIdentifier("gallerySelection.\(record.id)")
-            .onTapGesture {
-                toggleSelection(record.id)
-            }
+                .overlay {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(.red, lineWidth: 3)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .opacity(isSelected ? 0.85 : 1.0)
+                .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(ProvikaStrings.Localizable.Gallery.Recording.Accessibility.label)
+        .accessibilityHint(ProvikaStrings.Localizable.Gallery.Recording.Accessibility.hint)
+        .accessibilityValue(
+            isSelected
+                ? ProvikaStrings.Localizable.Gallery.Selection.selected
+                : ProvikaStrings.Localizable.Gallery.Selection.notSelected
+        )
+        .accessibilityIdentifier("gallerySelection.\(record.id)")
     }
 
     private func toggleSelection(_ id: String) {
@@ -317,8 +424,8 @@ struct GalleryView: View {
         }
     }
 
-    private func deleteSelected() {
-        let toDelete = records.filter { selectedIDs.contains($0.id) }
+    private func deleteSelected(visible: [EvidenceRecord]) {
+        let toDelete = visible.filter { selectedIDs.contains($0.id) }
         for record in toDelete {
             AutoDeleteService.deleteEvidenceRecord(record, in: modelContext)
         }
@@ -331,12 +438,60 @@ struct GalleryView: View {
         selectedIDs.removeAll()
     }
 
-    private func refreshAssistSearchIndex() {
+    private func handleGalleryActivated() {
+        initializeOrSyncDateSelection()
+        refreshAssistSearchIndex(includeDelayedFollowUp: true)
+        #if DEBUG
+        guard !ScreenshotFixtures.isEnabled else { return }
+        #endif
+        Task {
+            await viewModel.reconcileStorageIfNeeded(in: modelContext)
+            await viewModel.verifyUnverifiedRecords(records, in: modelContext)
+        }
+    }
+
+    private func initializeOrSyncDateSelection() {
+        let items = displayedRecords
+        let calendar = Calendar.current
+        if !didInitializeDateSelection {
+            didInitializeDateSelection = true
+            lastNewestCapturedAt = items.first?.capturedAt
+            let today = Date()
+            let hasToday = items.contains { calendar.isDate($0.capturedAt, inSameDayAs: today) }
+            if hasToday || items.isEmpty {
+                selectedDate = today
+            } else if let latest = items.first {
+                selectedDate = latest.capturedAt
+            }
+            return
+        }
+        syncSelectionForIncomingRecords()
+    }
+
+    private func syncSelectionForIncomingRecords() {
+        let newest = displayedRecords.first?.capturedAt
+        // 새 촬영본이 추가됐을 때만 그 날짜로 옮긴다. 최신 항목을 지운 경우에는 보던 날짜에 머문다.
+        if GalleryViewModel.isNewArrival(newest: newest, previousNewest: lastNewestCapturedAt),
+           !filterAllDates,
+           let newest {
+            selectedDate = newest
+        }
+        lastNewestCapturedAt = newest
+    }
+
+    private func refreshAssistSearchIndex(includeDelayedFollowUp: Bool = false) {
         Task {
             let tokens = await Task.detached(priority: .utility) {
                 EvidenceAssistStore.searchIndexTokens()
             }.value
             assistSearchIndex = tokens
+            if includeDelayedFollowUp {
+                try? await Task.sleep(for: .milliseconds(900))
+                let delayedTokens = await Task.detached(priority: .utility) {
+                    EvidenceAssistStore.searchIndexTokens()
+                }.value
+                assistSearchIndex = delayedTokens
+            }
         }
     }
 

@@ -73,7 +73,7 @@ struct RootView: View {
                 .tag(AppTab.camera)
                 .accessibilityLabel(ProvikaStrings.Localizable.Tab.camera)
 
-            GalleryView()
+            GalleryView(isActiveTab: selectedTab == .gallery)
                 .tabItem {
                     Label(
                         ProvikaStrings.Localizable.Tab.gallery,
