@@ -5077,6 +5077,78 @@
         }
       }
     },
+    "settings.quickCapture.guide.carDisplay.body": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On iOS 26 or later, a Live Activity in CarPlay shows whether Provika is recording and when saving has finished. It is display only; you can't control recording from CarPlay. The camera screen must stay open on iPhone to record."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 26以降では、録画中かどうかと保存の完了が、ライブアクティビティとしてCarPlayに表示されます。表示のみで、CarPlayから録画は操作できません。録画するには、iPhoneでカメラ画面を開いておく必要があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 26 이상에서는 녹화 중인지, 저장이 끝났는지가 실시간 현황으로 CarPlay에 표시됩니다. 표시만 되며 CarPlay에서 녹화를 조작할 수는 없습니다. 녹화하려면 iPhone에 카메라 화면이 열려 있어야 합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在 iOS 26 或更高版本中，CarPlay 会以实时活动显示是否正在录制以及保存是否完成。仅供显示，无法在 CarPlay 中控制录制。录制时 iPhone 上需保持打开相机画面。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 iOS 26 或以上版本中，CarPlay 會以即時動態顯示是否正在錄製以及儲存是否完成。僅供顯示，無法在 CarPlay 中控制錄製。錄製時 iPhone 上需保持開啟相機畫面。"
+          }
+        }
+      }
+    },
+    "settings.quickCapture.guide.carDisplay.title": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay 화면"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "CarPlay"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CarPlay"
+          }
+        }
+      }
+    },
     "settings.quickLaunch.action.capturePhoto": {
       "comment": "zh-Hans translation is provisional and requires human approval.",
       "extractionState": "manual",

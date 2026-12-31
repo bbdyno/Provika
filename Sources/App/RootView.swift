@@ -40,6 +40,7 @@ struct RootView: View {
         didRunStartupMaintenance = true
         _ = try? LegacyRecordingMigration().execute(in: modelContext)
         _ = AutoDeleteService().runIfNeeded(in: modelContext)
+        RecordingActivityController.endLeftoverActivities()
         // 지난 실행에서 봉인하지 못한 녹화를 이어서 봉인한다.
         Task { await PendingVideoRecoveryStore.shared.recoverAll(in: modelContext) }
     }

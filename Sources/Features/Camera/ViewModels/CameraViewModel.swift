@@ -60,6 +60,7 @@ final class CameraViewModel {
     private var sentinelBannerTask: Task<Void, Never>?
     private var autoStopRecordingTask: Task<Void, Never>?
     private var sealStateResetTask: Task<Void, Never>?
+    @ObservationIgnored private let recordingActivity = RecordingActivityController()
     @ObservationIgnored
     private nonisolated(unsafe) var settingsObserver: NSObjectProtocol?
 
@@ -304,6 +305,7 @@ final class CameraViewModel {
         sealStateResetTask?.cancel()
         sealState = state
         RemoteCaptureControl.shared.updateSaveState(remoteSaveState)
+        if !isRecording { recordingActivity.update(for: state) }
 
         switch state {
         case .saved:
@@ -363,6 +365,7 @@ final class CameraViewModel {
     func syncPhysicalCaptureRecordingState() {
         if isRecording {
             clearSealState()
+            recordingActivity.start(at: captureService.recordingStartTime ?? Date())
         }
         activeAppPhysicalCaptureControl?.syncRecordingState(isRecording)
         updateScreenIdleTimerPolicy()

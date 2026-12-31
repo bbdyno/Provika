@@ -138,6 +138,13 @@ final class RemoteCaptureControlTests: XCTestCase {
         XCTAssertEqual(RemoteCaptureFeedback.resolve(previous: nil, next: saved, outcome: nil), .none)
     }
 
+    func testRecordingActivityFollowsSealState() {
+        XCTAssertNil(RecordingActivityController.phase(for: .idle))
+        XCTAssertEqual(RecordingActivityController.phase(for: .sealing), .saving)
+        XCTAssertEqual(RecordingActivityController.phase(for: .saved), .saved)
+        XCTAssertEqual(RecordingActivityController.phase(for: .failed(.originalKept)), .failed)
+    }
+
     func testWatchFeedbackFollowsConfirmedStateNotTheButtonPress() {
         // 연결 직후 처음 받은 상태에는 울리지 않는다.
         XCTAssertEqual(RemoteCaptureFeedback.resolve(previous: nil, next: recording, outcome: nil), .none)
