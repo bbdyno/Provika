@@ -135,6 +135,7 @@ enum ProvikaStrings {
                 static var portal: String { value("gallery.export.portal") }
                 static var portalCopied: String { value("gallery.export.portalCopied") }
                 static var privacyBlur: String { value("gallery.export.privacyBlur") }
+                static var original: String { value("gallery.export.original") }
             }
             enum Filter {
                 static var allDates: String { value("gallery.filter.allDates") }

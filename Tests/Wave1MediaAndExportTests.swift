@@ -213,6 +213,26 @@ final class Wave1MediaAndExportTests: XCTestCase {
 
     // MARK: - 2. Streaming SafeEvidenceZIPExporter
 
+    func testOriginalMediaShareCopyKeepsBytesAndNeverOverwrites() throws {
+        let source = tempRoot.appendingPathComponent("original.mov")
+        let bytes = Data((0..<4096).map { UInt8($0 & 0xff) })
+        try bytes.write(to: source)
+        let directory = tempRoot.appendingPathComponent("share", isDirectory: true)
+
+        let copy = try EvidenceExportService.copyOriginalMedia(
+            mediaURL: source, destinationDirectory: directory, baseName: "record-1"
+        )
+
+        XCTAssertEqual(copy.lastPathComponent, "record-1.mov")
+        XCTAssertEqual(try Data(contentsOf: copy), bytes)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+        try Data([1]).write(to: source)
+        XCTAssertThrowsError(try EvidenceExportService.copyOriginalMedia(
+            mediaURL: source, destinationDirectory: directory, baseName: "record-1"
+        ))
+        XCTAssertEqual(try Data(contentsOf: copy), bytes)
+    }
+
     func testStreamingZIPExporterHandlesMultiChunkPayloadAndUpgradedDefaultLimits() throws {
         let exporter = SafeEvidenceZIPExporter()
         XCTAssertEqual(exporter.maximumEntries, 32)

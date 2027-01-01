@@ -34,6 +34,7 @@ struct EvidenceDetailView: View {
     @State private var exportErrorMessage: String?
 
     private enum ActiveExportOperation: Equatable {
+        case originalMedia
         case packageZip
         case assistClip
         case portalCopy
@@ -335,6 +336,26 @@ struct EvidenceDetailView: View {
     private var actionButtons: some View {
         let isBusy = activeOperation != nil
         return VStack(spacing: 10) {
+            // 0) 원본 영상·사진 바로 공유 (사진 앱 저장, 파일 저장, 메신저 전송)
+            Button {
+                Task { await shareOriginalMedia() }
+            } label: {
+                HStack {
+                    if activeOperation == .originalMedia {
+                        ProgressView()
+                    }
+                    Label(
+                        ProvikaStrings.Localizable.Gallery.Export.original,
+                        systemImage: "square.and.arrow.up"
+                    )
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(isBusy || resolvedMediaURL == nil)
+            .accessibilityLabel(ProvikaStrings.Localizable.Gallery.Export.original)
+            .accessibilityIdentifier("shareOriginalMediaButton")
+
             // 1) 검증된 증거 패키지(ZIP + PDF 보고서)
             Button {
                 Task { await exportVerifiedPackage() }
@@ -632,6 +653,27 @@ struct EvidenceDetailView: View {
     private func makeTemporaryExportDirectory() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("ProvikaExports-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    private func shareOriginalMedia() async {
+        guard activeOperation == nil, let mediaURL = resolvedMediaURL else { return }
+        activeOperation = .originalMedia
+        defer { activeOperation = nil }
+
+        let directory = makeTemporaryExportDirectory()
+        let baseName = sanitizedExportBaseName
+        do {
+            let copy = try await Task.detached(priority: .userInitiated) {
+                try EvidenceExportService.copyOriginalMedia(
+                    mediaURL: mediaURL,
+                    destinationDirectory: directory,
+                    baseName: baseName
+                )
+            }.value
+            exportedShareFile = ExportedShareItem(items: [copy])
+        } catch {
+            exportErrorMessage = ProvikaStrings.Localizable.Error.Export.failed("original-copy-failed")
+        }
     }
 
     private func exportVerifiedPackage() async {

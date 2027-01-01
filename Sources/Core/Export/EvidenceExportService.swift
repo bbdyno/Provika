@@ -35,6 +35,23 @@ final class EvidenceExportService {
         self.fileManager = fileManager
     }
 
+    /// 원본 미디어를 다시 인코딩하지 않고 바이트 그대로 복사한다.
+    /// 패키지 안의 파일을 공유 시트에 직접 넘기지 않으며, 받는 쪽에서 구분되도록 기록 식별자를 파일 이름으로 쓴다.
+    static func copyOriginalMedia(
+        mediaURL: URL,
+        destinationDirectory: URL,
+        baseName: String
+    ) throws -> URL {
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
+        let destination = destinationDirectory
+            .appendingPathComponent(baseName)
+            .appendingPathExtension(mediaURL.pathExtension)
+        // 이미 있는 목적지는 덮어쓰지 않는다. `copyItem` 이 오류를 던진다.
+        try fileManager.copyItem(at: mediaURL, to: destination)
+        return destination
+    }
+
     func exportPhotoPackage(
         packageDirectory: URL,
         destination: URL,

@@ -2377,6 +2377,42 @@
         }
       }
     },
+    "gallery.export.original": {
+      "comment": "zh-Hans translation is provisional and requires human approval.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share or Save Original"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オリジナルを共有・保存"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "원본 공유·저장"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "分享或存储原件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享或儲存原始檔"
+          }
+        }
+      }
+    },
     "gallery.export.package": {
       "comment": "zh-Hans translation is provisional and requires human approval.",
       "extractionState": "manual",
